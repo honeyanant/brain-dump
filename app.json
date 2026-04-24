@@ -9,7 +9,12 @@
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.anonymous.brain-dump",
+      "infoPlist": {
+        "NSCalendarsUsageDescription": "Brain Dump uses your calendar to schedule tasks and reminders you choose.",
+        "NSRemindersUsageDescription": "Brain Dump can optionally create reminder-style events you schedule."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -19,7 +24,8 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "edgeToEdgeEnabled": true,
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.anonymous.braindump"
     },
     "web": {
       "output": "static",
@@ -38,7 +44,30 @@
             "backgroundColor": "#000000"
           }
         }
-      ]
+      ],
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "deploymentTarget": "15.1"
+          },
+          "android": {
+            "minSdkVersion": 24
+          }
+        }
+      ],
+      [
+        "./plugins/withLlamaRnFixed.cjs",
+        {
+          "enableEntitlements": true,
+          "entitlementsProfile": "production",
+          "forceCxx20": true,
+          "enableOpenCLAndHexagon": true
+        }
+      ],
+      "expo-sqlite",
+      "expo-speech-recognition",
+      "@react-native-community/datetimepicker"
     ],
     "experiments": {
       "typedRoutes": true,
