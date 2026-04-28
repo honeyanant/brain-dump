@@ -46,6 +46,6 @@ const styles = StyleSheet.create({
   bar: {
     width: 6,
     borderRadius: 999,
-    backgroundColor: '#3f7264',
+    backgroundColor: '#A7D7C5',
   },
 });

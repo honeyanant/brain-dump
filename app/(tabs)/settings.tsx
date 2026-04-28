@@ -181,13 +181,8 @@ export default function SettingsScreen() {
   return (
     <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.padding}>
-        <ThemedText type="title">Settings</ThemedText>
-
         <View style={styles.panel}>
           <ThemedText type="subtitle">Daily review reminder</ThemedText>
-          <ThemedText style={styles.small}>
-            Gentle reminder: Ready to clear your mind for 2 minutes?
-          </ThemedText>
           <DateTimePicker
             mode="time"
             value={reminderTime}
@@ -336,20 +331,21 @@ function formatMb(bytes: number): string {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
+  safe: { flex: 1, backgroundColor: '#F5F5F7' },
   padding: {
-    padding: 20,
-    gap: 12,
+    paddingHorizontal: 20,
     paddingBottom: 32,
+    gap: 12,
   },
-  body: { opacity: 0.9 },
+  body: { opacity: 0.9, color: '#1D1D1F', fontFamily: 'Inter-Regular' },
   sectionTitle: { marginTop: 8 },
   panel: {
     borderRadius: 12,
     padding: 12,
     gap: 10,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#c8d1dc',
+    borderColor: '#E8E8ED',
+    backgroundColor: '#fff',
   },
   row: {
     flexDirection: 'row',
@@ -363,7 +359,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#c8d1dc',
+    borderBottomColor: '#E8E8ED',
   },
   modelRowDisabled: {
     opacity: 0.45,
@@ -371,21 +367,25 @@ const styles = StyleSheet.create({
   small: {
     fontSize: 12,
     opacity: 0.85,
+    color: '#1D1D1F',
+    fontFamily: 'Inter-Regular',
   },
   warn: {
-    color: '#b42318',
+    color: '#1D1D1F',
     fontSize: 12,
+    fontFamily: 'Inter-Regular',
   },
   ok: {
-    color: '#027a48',
+    color: '#1D1D1F',
     fontSize: 12,
+    fontFamily: 'Inter-Regular',
   },
-  error: { color: '#b42318' },
+  error: { color: '#1D1D1F', fontFamily: 'Inter-Regular' },
   primaryButton: {
     paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: 10,
-    backgroundColor: '#0a7ea4',
+    backgroundColor: '#A7D7C5',
     minWidth: 110,
     alignItems: 'center',
     justifyContent: 'center',
@@ -395,20 +395,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#0a7ea4',
+    borderColor: '#E8E8ED',
     alignSelf: 'flex-start',
   },
   secondaryLabel: {
-    color: '#0a7ea4',
+    color: '#1D1D1F',
   },
   dangerButton: {
     paddingVertical: 12,
     paddingHorizontal: 12,
     borderRadius: 10,
-    backgroundColor: '#b42318',
+    backgroundColor: '#E8E8ED',
     alignSelf: 'flex-start',
   },
-  buttonLabel: { color: '#fff' },
+  buttonLabel: { color: '#1D1D1F', fontFamily: 'Inter-Regular' },
   disabled: {
     opacity: 0.45,
   },

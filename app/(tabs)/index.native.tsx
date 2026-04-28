@@ -3,6 +3,7 @@ import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Image,
   Keyboard,
   KeyboardAvoidingView,
   LayoutChangeEvent,
@@ -78,10 +79,14 @@ export default function HomeScreen() {
         {
           role: 'system',
           content:
-            'Classify this text as exactly one of: task, reminder, thought. Return one lowercase word only.',
+            'You are an intelligent task classification system inside a “Brain Dump” productivity app.\n' +
+              '\n' +
+              'Your job is to analyze a raw user input and convert it into structured actionable data.\n' +
+              'Classify this text as exactly one of: task, reminder or thought. Return one lowercase word only.',
         },
         { role: 'user', content: text },
       ]);
+      console.log("reply@@@ ", reply.toString());
       const normalized = reply.trim().toLowerCase();
       const detectedType = normalized.includes('task')
         ? 'task'
@@ -343,7 +348,7 @@ export default function HomeScreen() {
           contentContainerStyle={[styles.padding, { paddingBottom: Math.max(32, insets.bottom + 24) }]}
         >
         <View style={styles.headerRow}>
-          <ThemedText style={styles.screenTitle}>Brain Dump</ThemedText>
+          <Image source={require('@/assets/images/logo.png')} style={styles.headerLogo} resizeMode="contain" />
           <Pressable onLayout={onFolderLayout} onPress={() => router.push('/review' as never)} style={styles.folderButton}>
             <MaterialIcons name="folder" size={26} color="#ffffff" />
           </Pressable>
@@ -392,7 +397,7 @@ export default function HomeScreen() {
             onChangeText={setQuery}
             onFocus={() => mainScrollRef.current?.scrollToEnd({ animated: true })}
             placeholder="Type your thoughts..."
-            placeholderTextColor="#6b7b75"
+            placeholderTextColor="#E8E8ED"
             style={styles.input}
           />
           <View style={styles.inputActions}>
@@ -426,7 +431,7 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#eef4ef' },
+  safe: { flex: 1, backgroundColor: '#F5F5F7' },
   keyboardAvoid: { flex: 1 },
   scroll: { flex: 1 },
   padding: {
@@ -437,19 +442,22 @@ const styles = StyleSheet.create({
   pageHeader: {
     fontSize: 26,
     lineHeight: 32,
-    fontWeight: '400',
+    fontWeight: '700',
+    fontFamily: 'Inter-Bold',
+    color: '#1D1D1F',
     textAlign: 'center',
   },
   pageSubtext: {
     opacity: 0.84,
     textAlign: 'center',
     fontSize: 16,
+    fontFamily: 'Inter-Regular',
+    color: '#1D1D1F',
   },
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  screenTitle: {
-    fontSize: 28,
-    lineHeight: 34,
-    fontWeight: '600',
+  headerLogo: {
+    width: 60,
+    height: 60,
   },
   floatInputWrap: {
     borderRadius: 20,
@@ -465,24 +473,26 @@ const styles = StyleSheet.create({
     padding: 14,
     borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#b5c8bf',
+    borderColor: '#E8E8ED',
     backgroundColor: '#ffffff',
     textAlignVertical: 'top',
     fontSize: 18,
     lineHeight: 26,
+    fontFamily: 'Inter-Regular',
+    color: '#1D1D1F',
   },
   inputActions: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center' },
   button: {
     paddingVertical: 12,
     paddingHorizontal: 20,
     borderRadius: 999,
-    backgroundColor: '#4c8f7a',
+    backgroundColor: '#A7D7C5',
     alignSelf: 'center',
     minWidth: 110,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  buttonLabel: { color: '#fff' },
+  buttonLabel: { color: '#1D1D1F', fontFamily: 'Inter-Regular' },
   disabled: { opacity: 0.45 },
   micCenterWrap: {
     marginTop: 4,
@@ -498,10 +508,10 @@ const styles = StyleSheet.create({
   },
   micGlowHalo: {
     position: 'absolute',
-    width: 136,
-    height: 136,
+    width: 152,
+    height: 152,
     borderRadius: 999,
-    backgroundColor: '#71d7b5',
+    backgroundColor: 'rgba(167, 215, 197, 0.38)',
   },
   micRipple: {
     position: 'absolute',
@@ -509,11 +519,11 @@ const styles = StyleSheet.create({
     height: 144,
     borderRadius: 999,
     borderWidth: 2,
-    borderColor: '#66cba8',
+    borderColor: '#A7D7C5',
   },
   micButtonShadowWrap: {
     borderRadius: 999,
-    shadowColor: '#2f8c6f',
+    shadowColor: '#A7D7C5',
     shadowOffset: { width: 0, height: 8 },
   },
   micCircle: {
@@ -522,15 +532,17 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#4c8f7a',
+    backgroundColor: '#A7D7C5',
   },
   micCircleActive: {
-    backgroundColor: '#2f9f78',
+    backgroundColor: '#95CBB8',
   },
   micSubtext: {
-    marginTop: 10,
+    marginTop: 15,
     opacity: 0.72,
     fontWeight: '600',
+    fontFamily: 'Inter-Regular',
+    color: '#1D1D1F',
   },
   errorWrap: {
     width: '100%',
@@ -540,7 +552,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   error: {
-    color: '#b42318',
+    color: '#1D1D1F',
     fontSize: 14,
     lineHeight: 20,
     flexShrink: 1,
@@ -559,7 +571,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   transcriptHint: { opacity: 0.55, fontStyle: 'italic', textAlign: 'center' },
-  transcriptLine: { fontSize: 14, lineHeight: 20, textAlign: 'center' },
+  transcriptLine: { fontSize: 14, lineHeight: 20, textAlign: 'center', fontFamily: 'Inter-Regular', color: '#1D1D1F' },
   oldTranscript: { opacity: 0.48 },
   dividerRow: {
     flexDirection: 'row',
@@ -570,12 +582,14 @@ const styles = StyleSheet.create({
   dividerLine: {
     flex: 1,
     height: StyleSheet.hairlineWidth,
-    backgroundColor: '#b5c8bf',
+    backgroundColor: '#E8E8ED',
   },
   dividerText: {
     opacity: 0.6,
     fontSize: 14,
     fontWeight: '600',
+    fontFamily: 'Inter-Light',
+    color: '#1D1D1F',
   },
   pending: { fontSize: 13, opacity: 0.7, fontStyle: 'italic' },
   folderButton: {
@@ -584,7 +598,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     paddingHorizontal: 0,
     paddingVertical: 0,
-    backgroundColor: '#4c8f7a',
+    backgroundColor: '#A7D7C5',
     flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
@@ -598,7 +612,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 999,
-    backgroundColor: '#4c8f7a',
+    backgroundColor: '#A7D7C5',
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 10,
