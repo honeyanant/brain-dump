@@ -9,7 +9,7 @@ export default function TabLayout() {
     <Tabs
       screenOptions={{
         tabBarActiveTintColor: '#91ccb6',
-        tabBarStyle: { backgroundColor: '#F5F5F7' },
+        tabBarStyle: { backgroundColor: '#F5F5F7', },
         headerShown: false,
         tabBarButton: HapticTab,
       }}>
@@ -25,6 +25,7 @@ export default function TabLayout() {
         options={{
           title: 'Settings',
           headerShown:true,
+          headerStyle: { backgroundColor: '#F5F5F7',},
           tabBarIcon: ({ color }) => <IconSymbol size={28} name="gearshape.fill" color={color} />,
         }}
       />

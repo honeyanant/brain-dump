@@ -46,6 +46,8 @@ export default function RootLayout() {
             title: 'Review',
             headerBackTitleVisible: false,
             headerBackButtonDisplayMode: 'minimal',
+            headerShadowVisible: false,
+            headerStyle: { backgroundColor: '#F5F5F7',},
           }}
         />
         <Stack.Screen name="elaborate/[id]" options={{ title: 'Elaborate' }} />

@@ -260,7 +260,7 @@ const cardToneStyles = StyleSheet.create({
 });
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F5F5F7' },
+  safe: { flex: 1, backgroundColor: '#F5F5F7', paddingTop: -35}, /*TODO : check this padding*/
   container: { padding: 18, gap: 12, paddingBottom: 40, paddingTop: 0},
   subtitle: { opacity: 0.7, color: '#1D1D1F', fontFamily: 'Inter-Regular' },
   filterRow: {
@@ -273,8 +273,8 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#E8E8ED',
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
   },
   filterChipActive: {
     borderColor: '#A7D7C5',
