@@ -331,7 +331,7 @@ function formatMb(bytes: number): string {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F5F5F7' },
+  safe: { flex: 1, backgroundColor: '#F7FAF9' },
   padding: {
     paddingHorizontal: 20,
     paddingBottom: 32,

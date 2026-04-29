@@ -431,7 +431,7 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F5F5F7' },
+  safe: { flex: 1, backgroundColor: '#F7FAF9' },
   keyboardAvoid: { flex: 1 },
   scroll: { flex: 1 },
   padding: {
@@ -456,8 +456,8 @@ const styles = StyleSheet.create({
   },
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   headerLogo: {
-    width: 60,
-    height: 60,
+    width: 70,
+    height: 70,
   },
   floatInputWrap: {
     borderRadius: 20,
@@ -547,7 +547,7 @@ const styles = StyleSheet.create({
   errorWrap: {
     width: '100%',
     borderRadius: 12,
-    backgroundColor: '#fdecee',
+    backgroundColor: '#FDEEEE',
     paddingHorizontal: 12,
     paddingVertical: 10,
   },

@@ -23,13 +23,12 @@ export default function ReviewScreen() {
   const [error, setError] = useState<string | null>(null);
   const [cardGestureActive, setCardGestureActive] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [activeFilter, setActiveFilter] = useState<'all' | BrainDumpEntryRow['detectedType']>('all');
 
   useEffect(() => {
     if (!feedback) return;
     const timer = setTimeout(() => {
       setFeedback(null);
-    }, 2600);
+    }, 1500);
     return () => clearTimeout(timer);
   }, [feedback]);
 
@@ -49,17 +48,18 @@ export default function ReviewScreen() {
     await refresh();
   }, [refresh]);
 
+  const onDelete = useCallback(async (id: number) => {
+    await deleteEntry(id);
+    setFeedback('Task deleted.');
+    await refresh();
+  }, [refresh]);
+
   const promptSchedule = useCallback((id: number) => {
     Alert.alert('Schedule task?', 'Open scheduler for this task?', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Schedule', onPress: () => setScheduleEntryId(id) },
     ]);
   }, []);
-
-  const onDelete = async (id: number) => {
-    await deleteEntry(id);
-    await refresh();
-  };
 
   const onConfirmSchedule = async (date: Date) => {
     if (!scheduleEntryId) return;
@@ -71,159 +71,191 @@ export default function ReviewScreen() {
       startDate: date,
     });
     await scheduleEntry(scheduleEntryId, date.getTime());
+    setFeedback('Task scheduled.');
     await refresh();
   };
 
-  const filteredEntries = useMemo(
-    () => (activeFilter === 'all' ? entries : entries.filter((entry) => entry.detectedType === activeFilter)),
-    [activeFilter, entries]
-  );
-
-  const top = filteredEntries[0];
+  const top = entries[0];
+  const topPosition = top ? Math.max(1, entries.findIndex((entry) => entry.id === top.id) + 1) : 0;
+  const isDeleteFeedback = typeof feedback === 'string' && feedback.toLowerCase().includes('delete');
   const dragX = useRef(new Animated.Value(0)).current;
+  const dragY = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     dragX.setValue(0);
-  }, [dragX, top?.id]);
+    dragY.setValue(0);
+  }, [dragX, dragY, top?.id]);
+
+  const resetCard = useCallback(() => {
+    Animated.parallel([
+      Animated.spring(dragX, { toValue: 0, useNativeDriver: false, friction: 7 }),
+      Animated.spring(dragY, { toValue: 0, useNativeDriver: false, friction: 7 }),
+    ]).start();
+  }, [dragX, dragY]);
 
   const panResponder = useMemo(
     () =>
       PanResponder.create({
-        onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy),
-        onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy),
+        onMoveShouldSetPanResponder: (_, g) =>
+          (Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy)) || (g.dy < -12 && Math.abs(g.dy) > Math.abs(g.dx)),
+        onMoveShouldSetPanResponderCapture: (_, g) =>
+          (Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy)) || (g.dy < -12 && Math.abs(g.dy) > Math.abs(g.dx)),
         onPanResponderGrant: () => {
           setCardGestureActive(true);
         },
         onPanResponderTerminationRequest: () => false,
         onPanResponderMove: (_, g) => {
           dragX.setValue(g.dx);
+          dragY.setValue(g.dy);
         },
         onPanResponderRelease: (_, g) => {
           setCardGestureActive(false);
           if (!top) {
-            Animated.spring(dragX, { toValue: 0, useNativeDriver: false, friction: 7 }).start();
+            resetCard();
             return;
           }
           if (g.dx > 90) {
-            Animated.timing(dragX, {
-              toValue: 320,
-              duration: 180,
-              useNativeDriver: false,
-            }).start(() => {
+            Animated.timing(dragX, { toValue: 340, duration: 180, useNativeDriver: false }).start(() => {
               dragX.setValue(0);
+              dragY.setValue(0);
               void onComplete(top.id);
             });
           } else if (g.dx < -90) {
-            Animated.spring(dragX, { toValue: 0, useNativeDriver: false, friction: 7 }).start(() => {
-              promptSchedule(top.id);
+            Animated.timing(dragX, { toValue: -340, duration: 180, useNativeDriver: false }).start(() => {
+              dragX.setValue(0);
+              dragY.setValue(0);
+              void onDelete(top.id);
             });
+          } else if (g.dy < -90) {
+            resetCard();
+            promptSchedule(top.id);
           } else {
-            Animated.spring(dragX, { toValue: 0, useNativeDriver: false, friction: 7 }).start();
+            resetCard();
           }
         },
         onPanResponderTerminate: () => {
           setCardGestureActive(false);
-          Animated.spring(dragX, { toValue: 0, useNativeDriver: false, friction: 7 }).start();
+          resetCard();
         },
       }),
-    [dragX, onComplete, promptSchedule, top]
+    [dragX, dragY, onComplete, onDelete, promptSchedule, resetCard, top]
   );
+
+  const rotate = dragX.interpolate({
+    inputRange: [-220, 0, 220],
+    outputRange: ['-6deg', '-1deg', '6deg'],
+    extrapolate: 'clamp',
+  });
+  const rightHintOpacity = dragX.interpolate({
+    inputRange: [12, 90, 170],
+    outputRange: [0, 0.5, 0.95],
+    extrapolate: 'clamp',
+  });
+  const leftHintOpacity = dragX.interpolate({
+    inputRange: [-170, -90, -12],
+    outputRange: [0.95, 0.5, 0],
+    extrapolate: 'clamp',
+  });
+  const upHintOpacity = dragY.interpolate({
+    inputRange: [-170, -90, -12],
+    outputRange: [0.95, 0.5, 0],
+    extrapolate: 'clamp',
+  });
 
   return (
     <SafeAreaView style={styles.safe}>
       <ScrollView scrollEnabled={!cardGestureActive} contentContainerStyle={styles.container}>
-        <ThemedText style={styles.subtitle}>Swipe right to complete, left to schedule.</ThemedText>
-        <View style={styles.filterRow}>
-          {(['all', 'task', 'reminder', 'thought', 'unknown'] as const).map((type) => (
-            <Pressable
-              key={type}
-              onPress={() => setActiveFilter(type)}
-              style={[styles.filterChip, activeFilter === type && styles.filterChipActive]}
-            >
-              <ThemedText style={[styles.filterChipText, activeFilter === type && styles.filterChipTextActive]}>
-                {type === 'all' ? 'All' : type[0].toUpperCase() + type.slice(1)}
-              </ThemedText>
-            </Pressable>
-          ))}
+        <View style={styles.headerRow}>
+          <Pressable onPress={() => router.back()} style={styles.headerIconBtn}>
+            <MaterialIcons name="arrow-back-ios-new" size={20} color="#1D1D1F" />
+          </Pressable>
+          <ThemedText style={styles.headerTitle}>Review</ThemedText>
+          <ThemedText style={styles.progressText}>{topPosition + ' / ' + entries.length}</ThemedText>
         </View>
-        {feedback ? <ThemedText style={styles.feedback}>{feedback}</ThemedText> : null}
+
+        {feedback ? (
+          <View style={[styles.feedbackWrap, isDeleteFeedback && styles.feedbackWrapDelete]}>
+            <ThemedText style={styles.feedback}>{feedback}</ThemedText>
+          </View>
+        ) : null}
         {error ? <ThemedText style={styles.error}>{error}</ThemedText> : null}
 
-        {filteredEntries.length === 0 ? (
-          <View style={styles.empty}>
-            <ThemedText>
-              {entries.length === 0 ? 'Nothing to review right now.' : 'No items for this filter yet.'}
-            </ThemedText>
+        {top ? (
+          <View style={styles.deckWrap}>
+            {entries.length > 2 ? <View style={[styles.stackCard, styles.stackCardBack]} /> : null}
+            {entries.length > 1 ? <View style={[styles.stackCard, styles.stackCardMid]} /> : null}
+            <Animated.View pointerEvents="none" style={[styles.swipeHint, styles.swipeHintRight, { opacity: rightHintOpacity }]}>
+              <ThemedText style={styles.swipeHintRightText}>Complete</ThemedText>
+            </Animated.View>
+            <Animated.View pointerEvents="none" style={[styles.swipeHint, styles.swipeHintLeft, { opacity: leftHintOpacity }]}>
+              <ThemedText style={styles.swipeHintLeftText}>Delete</ThemedText>
+            </Animated.View>
+            <Animated.View pointerEvents="none" style={[styles.swipeHint, styles.swipeHintUp, { opacity: upHintOpacity }]}>
+              <ThemedText style={styles.swipeHintUpText}>Schedule</ThemedText>
+            </Animated.View>
+
+            <Animated.View
+              style={[
+                styles.mainCard,
+                { transform: [{ translateX: dragX }, { translateY: dragY }, { rotate }] },
+              ]}
+              {...panResponder.panHandlers}
+            >
+              <View style={styles.cardTopRow}>
+                <View style={[styles.typePill, typePillStyles[top.detectedType]]}>
+                  <ThemedText style={[styles.typePillText, typePillTextStyles[top.detectedType]]}>
+                    {top.detectedType.toUpperCase()}
+                  </ThemedText>
+                </View>
+                <Pressable
+                  onPress={() => router.push('/elaborate/' + top.id as never)}
+                  style={styles.inlineElaborateBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Elaborate"
+                >
+                  <MaterialIcons name="edit" size={16} color="#6D7380" />
+                </Pressable>
+              </View>
+
+              <ThemedText style={styles.cardContent}>{top.content}</ThemedText>
+            </Animated.View>
           </View>
         ) : (
-          filteredEntries.map((entry, index) => {
-            const cardStyle = [styles.card, cardToneStyles[entry.detectedType], index === 0 && styles.topCard];
-            const content = (
-              <>
-                <ThemedText style={styles.meta}>
-                  {new Date(entry.createdAt).toLocaleString()} · {entry.detectedType}
-                </ThemedText>
-                <ThemedText style={styles.content}>{entry.content}</ThemedText>
-                <View style={styles.actions}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Complete"
-                    onPress={() => void onComplete(entry.id)}
-                    style={styles.iconActionBtn}
-                  >
-                    <MaterialIcons name="check-circle" size={25} color="#91ccb6" />
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Schedule"
-                    onPress={() => setScheduleEntryId(entry.id)}
-                    style={styles.iconActionBtn}
-                  >
-                    <MaterialIcons name="event" size={25} color="#1e5a8a" />
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Elaborate"
-                    onPress={() => router.push(`/elaborate/${entry.id}` as never)}
-                    style={styles.iconActionBtn}
-                  >
-                    <MaterialIcons name="edit" size={25} color="#4a6787" />
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Delete"
-                    onPress={() => void onDelete(entry.id)}
-                    style={styles.iconActionBtn}
-                  >
-                    <MaterialIcons name="delete-outline" size={25} color="#8f2d2d" />
-                  </Pressable>
-                </View>
-              </>
-            );
-            if (index === 0) {
-              const rotate = dragX.interpolate({
-                inputRange: [-220, 0, 220],
-                outputRange: ['-5deg', '0deg', '5deg'],
-                extrapolate: 'clamp',
-              });
-              return (
-                <Animated.View
-                  key={entry.id}
-                  style={[cardStyle, { transform: [{ translateX: dragX }, { rotate }] }]}
-                  {...panResponder.panHandlers}
-                >
-                  {content}
-                </Animated.View>
-              );
-            }
-            return (
-              <View key={entry.id} style={cardStyle}>
-                {content}
-              </View>
-            );
-          })
+          <View style={styles.emptyWrap}>
+            <ThemedText style={styles.emptyTitle}>All clear ✨ </ThemedText>
+            <ThemedText style={styles.emptyBody}>Your mind feels lighter already</ThemedText>
+            <Pressable onPress={() => router.push('/(tabs)' as never)} style={styles.dumpMoreBtn}>
+              <ThemedText style={styles.dumpMoreLabel}>Dump more thoughts</ThemedText>
+            </Pressable>
+          </View>
         )}
+
+        {top ? (
+          <View style={styles.hintRow}>
+            <ThemedText style={styles.hintRight}>→ Complete</ThemedText>
+            <ThemedText style={styles.hintUp}>↑ Schedule</ThemedText>
+            <ThemedText style={styles.hintLeft}>← Delete</ThemedText>
+          </View>
+        ) : null}
+
+        {top ? (
+          <View style={styles.actionsRow}>
+            <Pressable onPress={() => void onComplete(top.id)} style={[styles.actionPill, styles.actionComplete]}>
+              <MaterialIcons name="check" size={18} color="#2F7A64" />
+              <ThemedText style={styles.actionLabel}>Complete</ThemedText>
+            </Pressable>
+            <Pressable onPress={() => setScheduleEntryId(top.id)} style={[styles.actionPill, styles.actionSchedule]}>
+              <MaterialIcons name="event" size={18} color="#3E6D9C" />
+              <ThemedText style={styles.actionLabel}>Schedule</ThemedText>
+            </Pressable>
+            <Pressable onPress={() => void onDelete(top.id)} style={[styles.actionPill, styles.actionDelete]}>
+              <MaterialIcons name="delete-outline" size={18} color="#B14D4D" />
+              <ThemedText style={styles.actionLabel}>Delete</ThemedText>
+            </Pressable>
+          </View>
+        ) : null}
       </ScrollView>
+
       <ScheduleModal
         visible={scheduleEntryId !== null}
         onClose={() => setScheduleEntryId(null)}
@@ -240,80 +272,227 @@ export default function ReviewScreen() {
   );
 }
 
-const cardToneStyles = StyleSheet.create({
-  task: {
-    backgroundColor: '#e7f8ef',
-    borderColor: '#7ec8a4',
-  },
-  reminder: {
-    backgroundColor: '#fff4dd',
-    borderColor: '#e3c182',
-  },
-  thought: {
-    backgroundColor: '#eaf2ff',
-    borderColor: '#9bb8ea',
-  },
-  unknown: {
-    backgroundColor: '#f2edf8',
-    borderColor: '#c5b4de',
-  },
+const typePillStyles = StyleSheet.create({
+  task: { backgroundColor: '#E8F5F1' },
+  reminder: { backgroundColor: '#EEF3FF' },
+  thought: { backgroundColor: '#F3F1FF' },
+  unknown: { backgroundColor: '#E8E8ED' },
+});
+
+const typePillTextStyles = StyleSheet.create({
+  task: { color: '#5FAF9A' },
+  reminder: { color: '#5C7FBA' },
+  thought: { color: '#7A6AB0' },
+  unknown: { color: '#6D7380' },
 });
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#F5F5F7', paddingTop: -35}, /*TODO : check this padding*/
-  container: { padding: 18, gap: 12, paddingBottom: 40, paddingTop: 0},
-  subtitle: { opacity: 0.7, color: '#1D1D1F', fontFamily: 'Inter-Regular' },
-  filterRow: {
+  safe: { flex: 1, backgroundColor: '#F7FAF9' },
+  container: {
+    paddingHorizontal: 20,
+    paddingBottom: 32,
+    paddingTop: 8,
+    gap: 16,
+  },
+  headerRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 42,
   },
-  filterChip: {
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E8E8ED',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-  },
-  filterChipActive: {
-    borderColor: '#A7D7C5',
-    backgroundColor: '#A7D7C5',
-  },
-  filterChipText: {
-    fontSize: 13,
-    color: '#1D1D1F',
-  },
-  filterChipTextActive: {
-    color: '#1D1D1F',
-    fontWeight: '600',
-  },
-  empty: {
-    marginTop: 20,
-    padding: 20,
-    borderRadius: 18,
-    backgroundColor: '#FFFFFF',
-  },
-  card: {
-    borderRadius: 18,
-    padding: 14,
-    backgroundColor: '#FFFFFF',
-    gap: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E8E8ED',
-  },
-  topCard: {
-    borderColor: '#A7D7C5',
-  },
-  meta: { fontSize: 12, opacity: 0.65, color: '#1D1D1F', fontFamily: 'Inter-Regular' },
-  content: { fontSize: 16, lineHeight: 22, color: '#1D1D1F', fontFamily: 'Inter-Regular' },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, alignItems: 'center' },
-  iconActionBtn: {
-    width: 40,
-    height: 40,
+  headerIconBtn: {
+    width: 32,
+    height: 32,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  feedback: { color: '#1D1D1F', fontWeight: '600', fontFamily: 'Inter-Regular' },
+  headerTitle: {
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: '700',
+    fontFamily: 'Inter-Bold',
+    color: '#1D1D1F',
+  },
+  progressText: {
+    minWidth: 56,
+    textAlign: 'right',
+    fontSize: 14,
+    fontFamily: 'Inter-Regular',
+    color: '#1D1D1F',
+    opacity: 0.7,
+  },
+  feedbackWrap: {
+    borderRadius: 12,
+    backgroundColor: '#E8F5F1',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  feedbackWrapDelete: {
+    backgroundColor: '#FDEEEE',
+  },
+  feedback: { color: '#1D1D1F', fontFamily: 'Inter-Regular', opacity: 0.9 },
   error: { color: '#1D1D1F', fontFamily: 'Inter-Regular' },
+  deckWrap: {
+    marginTop: 6,
+    height: 330,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stackCard: {
+    position: 'absolute',
+    width: '96%',
+    height: 286,
+    borderRadius: 24,
+    backgroundColor: '#FFFFFF',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#E8E8ED',
+    shadowColor: '#C9D3CF',
+    shadowOpacity: 0.18,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 2,
+  },
+  stackCardMid: {
+    opacity: 0.62,
+    transform: [{ translateY: 16 }, { scale: 0.97 }],
+  },
+  stackCardBack: {
+    opacity: 0.42,
+    transform: [{ translateY: 30 }, { scale: 0.94 }],
+  },
+  swipeHint: {
+    position: 'absolute',
+    zIndex: 3,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  swipeHintRight: {
+    right: 10,
+    top: 138,
+    backgroundColor: '#E8F5F1',
+  },
+  swipeHintLeft: {
+    left: 10,
+    top: 138,
+    backgroundColor: '#FDEEEE',
+  },
+  swipeHintUp: {
+    top: 16,
+    alignSelf: 'center',
+    backgroundColor: '#EAF1FB',
+  },
+  swipeHintRightText: { color: '#2F7A64', fontFamily: 'Inter-Regular', fontSize: 12, fontWeight: '600' },
+  swipeHintLeftText: { color: '#B14D4D', fontFamily: 'Inter-Regular', fontSize: 12, fontWeight: '600' },
+  swipeHintUpText: { color: '#3E6D9C', fontFamily: 'Inter-Regular', fontSize: 12, fontWeight: '600' },
+  mainCard: {
+    width: '100%',
+    minHeight: 290,
+    borderRadius: 24,
+    backgroundColor: '#FFFFFF',
+    padding: 24,
+    gap: 18,
+    shadowColor: '#BFC8C4',
+    shadowOpacity: 0.26,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 5,
+  },
+  cardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  typePill: {
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  inlineElaborateBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 999,
+    backgroundColor: '#E8E8ED',
+    width: 30,
+    height: 30,
+  },
+  typePillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    fontFamily: 'Inter-Bold',
+    letterSpacing: 0.4,
+  },
+  cardContent: {
+    fontSize: 28,
+    lineHeight: 36,
+    fontFamily: 'Inter-Regular',
+    color: '#1D1D1F',
+  },
+  hintRow: {
+    marginTop: 4,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  hintRight: { color: '#5FAF9A', fontFamily: 'Inter-Regular', fontSize: 12 },
+  hintUp: { color: '#5C7FBA', fontFamily: 'Inter-Regular', fontSize: 12 },
+  hintLeft: { color: '#B14D4D', fontFamily: 'Inter-Regular', fontSize: 12 },
+  actionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    justifyContent: 'space-between',
+  },
+  actionPill: {
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    shadowColor: '#D1D5D8',
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
+  },
+  actionComplete: { backgroundColor: '#E8F5F1' },
+  actionSchedule: { backgroundColor: '#EAF1FB' },
+  actionDelete: { backgroundColor: '#FDEEEE' },
+  actionLabel: {
+    fontSize: 14,
+    fontFamily: 'Inter-Regular',
+    color: '#1D1D1F',
+  },
+  emptyWrap: {
+    marginTop: 36,
+    alignItems: 'center',
+    gap: 10,
+  },
+  emptyTitle: {
+    fontSize: 28,
+    lineHeight: 34,
+    fontFamily: 'Inter-Bold',
+    fontWeight: '700',
+    color: '#1D1D1F',
+  },
+  emptyBody: {
+    fontSize: 16,
+    fontFamily: 'Inter-Regular',
+    color: '#1D1D1F',
+    opacity: 0.74,
+  },
+  dumpMoreBtn: {
+    marginTop: 8,
+    borderRadius: 20,
+    backgroundColor: '#A7D7C5',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  dumpMoreLabel: {
+    fontSize: 14,
+    fontFamily: 'Inter-Regular',
+    color: '#1D1D1F',
+  },
 });
