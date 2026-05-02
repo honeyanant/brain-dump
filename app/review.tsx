@@ -2,10 +2,21 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Animated, PanResponder, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  Alert,
+  Animated,
+  FlatList,
+  PanResponder,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ScheduleModal } from '@/components/review/ScheduleModal';
+import { ConfirmActionDialog } from '@/components/review/ConfirmActionDialog';
 import { ThemedText } from '@/components/themed-text';
 import { createCalendarEvent } from '@/services/integrations/calendar';
 import {
@@ -14,15 +25,80 @@ import {
   markEntryCompleted,
   scheduleEntry,
   type BrainDumpEntryRow,
+  type DetectedEntryType,
 } from '@/services/storage/brainDumpPersistence';
+
+type ViewMode = 'deck' | 'list';
+type ListFilterKey = 'all' | DetectedEntryType;
+
+type PendingSchedule = { kind: 'single'; id: number } | { kind: 'bulk'; ids: number[] } | null;
+
+const LIST_TABS: { key: ListFilterKey; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'task', label: 'Tasks' },
+  { key: 'thought', label: 'Thoughts' },
+  { key: 'reminder', label: 'Reminders' },
+  { key: 'unknown', label: 'Other' },
+];
+
+function formatRelativeTime(createdAt: number): string {
+  const now = Date.now();
+  const diffMs = now - createdAt;
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const start = new Date(createdAt);
+  const today = new Date();
+  const sameDay =
+    start.getDate() === today.getDate() &&
+    start.getMonth() === today.getMonth() &&
+    start.getFullYear() === today.getFullYear();
+  if (sameDay) return 'Today';
+  const y = new Date(today);
+  y.setDate(y.getDate() - 1);
+  const yest =
+    start.getDate() === y.getDate() &&
+    start.getMonth() === y.getMonth() &&
+    start.getFullYear() === y.getFullYear();
+  if (yest) return 'Yesterday';
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return `${days}d ago`;
+  return start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function typeIconName(t: DetectedEntryType) {
+  switch (t) {
+    case 'task':
+      return 'assignment-turned-in';
+    case 'thought':
+      return 'psychology';
+    case 'reminder':
+      return 'event-available';
+    default:
+      return 'help-outline';
+  }
+}
+
+function typeDisplayLabel(t: DetectedEntryType): string {
+  return t === 'unknown' ? 'OTHER' : t.toUpperCase();
+}
 
 export default function ReviewScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [entries, setEntries] = useState<BrainDumpEntryRow[]>([]);
-  const [scheduleEntryId, setScheduleEntryId] = useState<number | null>(null);
+  const [pendingSchedule, setPendingSchedule] = useState<PendingSchedule>(null);
+  const [scheduleConfirmId, setScheduleConfirmId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cardGestureActive, setCardGestureActive] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>('deck');
+  const [listFilter, setListFilter] = useState<ListFilterKey>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchVisible, setSearchVisible] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
 
   useEffect(() => {
     if (!feedback) return;
@@ -54,26 +130,117 @@ export default function ReviewScreen() {
     await refresh();
   }, [refresh]);
 
+  const onSkip = useCallback(() => {
+    setEntries((prev) => {
+      if (prev.length <= 1) return prev;
+      return [...prev.slice(1), prev[0]];
+    });
+  }, []);
+
   const promptSchedule = useCallback((id: number) => {
-    Alert.alert('Schedule task?', 'Open scheduler for this task?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Schedule', onPress: () => setScheduleEntryId(id) },
-    ]);
+    setScheduleConfirmId(id);
   }, []);
 
   const onConfirmSchedule = async (date: Date) => {
-    if (!scheduleEntryId) return;
-    const entry = entries.find((e) => e.id === scheduleEntryId);
-    if (!entry) return;
-    await createCalendarEvent({
-      title: entry.content.slice(0, 60),
-      notes: entry.note ?? entry.content,
-      startDate: date,
-    });
-    await scheduleEntry(scheduleEntryId, date.getTime());
-    setFeedback('Task scheduled.');
-    await refresh();
+    const pending = pendingSchedule;
+    if (!pending) return;
+    try {
+      if (pending.kind === 'single') {
+        const entry = entries.find((e) => e.id === pending.id);
+        if (entry) {
+          await createCalendarEvent({
+            title: entry.content.slice(0, 60),
+            notes: entry.note ?? entry.content,
+            startDate: date,
+          });
+          await scheduleEntry(pending.id, date.getTime());
+        }
+        setFeedback('Task scheduled.');
+      } else {
+        for (const id of pending.ids) {
+          const entry = entries.find((e) => e.id === id);
+          if (!entry) continue;
+          await createCalendarEvent({
+            title: entry.content.slice(0, 60),
+            notes: entry.note ?? entry.content,
+            startDate: date,
+          });
+          await scheduleEntry(id, date.getTime());
+        }
+        setFeedback('Tasks scheduled.');
+        setSelectedIds([]);
+      }
+      await refresh();
+    } finally {
+      setPendingSchedule(null);
+    }
   };
+
+  const filteredEntries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return entries.filter((e) => {
+      if (listFilter !== 'all' && e.detectedType !== listFilter) return false;
+      if (!q) return true;
+      const hay = `${e.content} ${e.note ?? ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [entries, listFilter, searchQuery]);
+
+  const toggleSelected = useCallback((id: number) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }, []);
+
+  const exitSelectionMode = useCallback(() => {
+    setSelectedIds([]);
+  }, []);
+
+  const openListMode = useCallback(() => {
+    setViewMode('list');
+    setSearchVisible(false);
+    setSearchQuery('');
+    exitSelectionMode();
+  }, [exitSelectionMode]);
+
+  const openDeckMode = useCallback(() => {
+    setViewMode('deck');
+    setSearchVisible(false);
+    setSearchQuery('');
+    exitSelectionMode();
+  }, [exitSelectionMode]);
+
+  const bulkComplete = useCallback(async () => {
+    if (selectedIds.length === 0) return;
+    for (const id of selectedIds) {
+      await markEntryCompleted(id);
+    }
+    setFeedback('Completed.');
+    exitSelectionMode();
+    await refresh();
+  }, [exitSelectionMode, refresh, selectedIds]);
+
+  const bulkDelete = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    Alert.alert('Delete entries?', `This will remove ${selectedIds.length} item(s) from review.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          for (const id of selectedIds) {
+            await deleteEntry(id);
+          }
+          setFeedback('Deleted.');
+          exitSelectionMode();
+          await refresh();
+        },
+      },
+    ]);
+  }, [exitSelectionMode, refresh, selectedIds]);
+
+  const bulkSchedule = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    setPendingSchedule({ kind: 'bulk', ids: [...selectedIds] });
+  }, [selectedIds]);
 
   const top = entries[0];
   const topPosition = top ? Math.max(1, entries.findIndex((entry) => entry.id === top.id) + 1) : 0;
@@ -97,9 +264,9 @@ export default function ReviewScreen() {
     () =>
       PanResponder.create({
         onMoveShouldSetPanResponder: (_, g) =>
-          (Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy)) || (g.dy < -12 && Math.abs(g.dy) > Math.abs(g.dx)),
+          (Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy)) || Math.abs(g.dy) > 12,
         onMoveShouldSetPanResponderCapture: (_, g) =>
-          (Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy)) || (g.dy < -12 && Math.abs(g.dy) > Math.abs(g.dx)),
+          (Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy)) || Math.abs(g.dy) > 12,
         onPanResponderGrant: () => {
           setCardGestureActive(true);
         },
@@ -129,6 +296,12 @@ export default function ReviewScreen() {
           } else if (g.dy < -90) {
             resetCard();
             promptSchedule(top.id);
+          } else if (g.dy > 90) {
+            Animated.timing(dragY, { toValue: 260, duration: 170, useNativeDriver: false }).start(() => {
+              dragX.setValue(0);
+              dragY.setValue(0);
+              onSkip();
+            });
           } else {
             resetCard();
           }
@@ -138,7 +311,7 @@ export default function ReviewScreen() {
           resetCard();
         },
       }),
-    [dragX, dragY, onComplete, onDelete, promptSchedule, resetCard, top]
+    [dragX, dragY, onComplete, onDelete, onSkip, promptSchedule, resetCard, top]
   );
 
   const rotate = dragX.interpolate({
@@ -161,16 +334,146 @@ export default function ReviewScreen() {
     outputRange: [0.95, 0.5, 0],
     extrapolate: 'clamp',
   });
+  const downHintOpacity = dragY.interpolate({
+    inputRange: [12, 90, 170],
+    outputRange: [0, 0.5, 0.95],
+    extrapolate: 'clamp',
+  });
+
+  const renderListRow = useCallback(
+    ({ item }: { item: BrainDumpEntryRow }) => {
+      const selected = selectedIds.includes(item.id);
+      const showCheckboxes = selectedIds.length > 0;
+      const iconName = typeIconName(item.detectedType);
+      const pillBg = listTypeIconBg[item.detectedType];
+
+      return (
+        <Pressable
+          onPress={() => {
+            toggleSelected(item.id);
+          }}
+          style={({ pressed }) => [
+            styles.listRow,
+            selected && styles.listRowSelected,
+            pressed && styles.listRowPressed,
+          ]}
+        >
+          <View style={[styles.listTypeIconWrap, { backgroundColor: pillBg }]}>
+            <MaterialIcons name={iconName} size={20} color="#1D1D1F" style={{ opacity: 0.72 }} />
+          </View>
+          <View style={styles.listRowCenter}>
+            <ThemedText style={styles.listRowTitle} numberOfLines={2}>
+              {item.content}
+            </ThemedText>
+          </View>
+          <View style={styles.listRowRight}>
+            <ThemedText style={styles.listRowTime}>{formatRelativeTime(item.createdAt)}</ThemedText>
+            {showCheckboxes ? (
+              <MaterialIcons
+                name={selected ? 'check-box' : 'check-box-outline-blank'}
+                size={22}
+                color={selected ? '#5FAF9A' : '#9A9AA0'}
+                style={styles.listRowCheck}
+              />
+            ) : (
+              <Pressable
+                onPress={() => router.push(`/elaborate/${item.id}` as never)}
+                style={({ pressed }) => [styles.listEditBtn, pressed && styles.listEditBtnPressed]}
+                accessibilityRole="button"
+                accessibilityLabel="Edit"
+              >
+                <MaterialIcons name="edit" size={18} color="#6D7380" />
+              </Pressable>
+            )}
+          </View>
+        </Pressable>
+      );
+    },
+    [router, selectedIds, toggleSelected]
+  );
+
+  const listEmpty = useMemo(() => {
+    if (entries.length === 0) {
+      return (
+        <View style={styles.listEmptyWrap}>
+          <ThemedText style={styles.listEmptyTitle}>Nothing here yet</ThemedText>
+          <ThemedText style={styles.listEmptyBody}>Start by dumping your thoughts</ThemedText>
+          <Pressable onPress={() => router.push('/(tabs)' as never)} style={styles.listEmptyPrimary}>
+            <ThemedText style={styles.listEmptyPrimaryLabel}>Go to Home</ThemedText>
+          </Pressable>
+          <Pressable onPress={openDeckMode} style={styles.listEmptySecondary}>
+            <ThemedText style={styles.listEmptySecondaryLabel}>Go to Review</ThemedText>
+          </Pressable>
+        </View>
+      );
+    }
+    if (filteredEntries.length === 0) {
+      return (
+        <View style={styles.listEmptyWrap}>
+          <ThemedText style={styles.listEmptyTitle}>Nothing here</ThemedText>
+          <ThemedText style={styles.listEmptyBody}>Try another filter or search</ThemedText>
+          <Pressable
+            onPress={() => {
+              setListFilter('all');
+              setSearchQuery('');
+            }}
+            style={styles.listEmptyPrimary}
+          >
+            <ThemedText style={styles.listEmptyPrimaryLabel}>Clear filters</ThemedText>
+          </Pressable>
+          <Pressable onPress={openDeckMode} style={styles.listEmptySecondary}>
+            <ThemedText style={styles.listEmptySecondaryLabel}>Go to Review</ThemedText>
+          </Pressable>
+        </View>
+      );
+    }
+    return null;
+  }, [entries.length, filteredEntries.length, openDeckMode, router]);
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <ScrollView scrollEnabled={!cardGestureActive} contentContainerStyle={styles.container}>
+    <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
+      <View style={styles.fill}>
         <View style={styles.headerRow}>
           <Pressable onPress={() => router.back()} style={styles.headerIconBtn}>
             <MaterialIcons name="arrow-back-ios-new" size={20} color="#1D1D1F" />
           </Pressable>
           <ThemedText style={styles.headerTitle}>Review</ThemedText>
-          <ThemedText style={styles.progressText}>{topPosition + ' / ' + entries.length}</ThemedText>
+          <View style={styles.headerRight}>
+            {viewMode === 'deck' ? (
+              <>
+                <ThemedText style={styles.progressText}>
+                  {topPosition + ' / ' + entries.length}
+                </ThemedText>
+                <Pressable
+                  onPress={openListMode}
+                  style={styles.headerIconBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="List view"
+                >
+                  <MaterialIcons name="filter-list" size={22} color="#1D1D1F" />
+                </Pressable>
+              </>
+            ) : (
+              <>
+                <Pressable
+                  onPress={() => setSearchVisible((v) => !v)}
+                  style={styles.headerIconBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={searchVisible ? 'Hide search' : 'Search'}
+                >
+                  <MaterialIcons name="manage-search" size={22} color="#1D1D1F" />
+                </Pressable>
+                <Pressable
+                  onPress={openDeckMode}
+                  style={styles.headerIconBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Card review"
+                >
+                  <MaterialIcons name="view-carousel" size={22} color="#1D1D1F" />
+                </Pressable>
+              </>
+            )}
+          </View>
         </View>
 
         {feedback ? (
@@ -180,85 +483,161 @@ export default function ReviewScreen() {
         ) : null}
         {error ? <ThemedText style={styles.error}>{error}</ThemedText> : null}
 
-        {top ? (
-          <View style={styles.deckWrap}>
-            {entries.length > 2 ? <View style={[styles.stackCard, styles.stackCardBack]} /> : null}
-            {entries.length > 1 ? <View style={[styles.stackCard, styles.stackCardMid]} /> : null}
-            <Animated.View pointerEvents="none" style={[styles.swipeHint, styles.swipeHintRight, { opacity: rightHintOpacity }]}>
-              <ThemedText style={styles.swipeHintRightText}>Complete</ThemedText>
-            </Animated.View>
-            <Animated.View pointerEvents="none" style={[styles.swipeHint, styles.swipeHintLeft, { opacity: leftHintOpacity }]}>
-              <ThemedText style={styles.swipeHintLeftText}>Delete</ThemedText>
-            </Animated.View>
-            <Animated.View pointerEvents="none" style={[styles.swipeHint, styles.swipeHintUp, { opacity: upHintOpacity }]}>
-              <ThemedText style={styles.swipeHintUpText}>Schedule</ThemedText>
-            </Animated.View>
-
-            <Animated.View
-              style={[
-                styles.mainCard,
-                { transform: [{ translateX: dragX }, { translateY: dragY }, { rotate }] },
-              ]}
-              {...panResponder.panHandlers}
-            >
-              <View style={styles.cardTopRow}>
-                <View style={[styles.typePill, typePillStyles[top.detectedType]]}>
-                  <ThemedText style={[styles.typePillText, typePillTextStyles[top.detectedType]]}>
-                    {top.detectedType.toUpperCase()}
-                  </ThemedText>
-                </View>
-                <Pressable
-                  onPress={() => router.push('/elaborate/' + top.id as never)}
-                  style={styles.inlineElaborateBtn}
-                  accessibilityRole="button"
-                  accessibilityLabel="Elaborate"
+        {viewMode === 'deck' ? (
+          <ScrollView scrollEnabled={!cardGestureActive} style={styles.fill} contentContainerStyle={styles.deckScroll}>
+            {top ? (
+              <View style={styles.deckWrap}>
+                {entries.length > 2 ? <View style={[styles.stackCard, styles.stackCardBack]} /> : null}
+                {entries.length > 1 ? <View style={[styles.stackCard, styles.stackCardMid]} /> : null}
+                <Animated.View
+                  pointerEvents="none"
+                  style={[styles.swipeHint, styles.swipeHintRight, { opacity: rightHintOpacity }]}
                 >
-                  <MaterialIcons name="edit" size={16} color="#6D7380" />
+                  <ThemedText style={styles.swipeHintRightText}>Complete</ThemedText>
+                </Animated.View>
+                <Animated.View
+                  pointerEvents="none"
+                  style={[styles.swipeHint, styles.swipeHintLeft, { opacity: leftHintOpacity }]}
+                >
+                  <ThemedText style={styles.swipeHintLeftText}>Delete</ThemedText>
+                </Animated.View>
+                <Animated.View
+                  pointerEvents="none"
+                  style={[styles.swipeHint, styles.swipeHintUp, { opacity: upHintOpacity }]}
+                >
+                  <ThemedText style={styles.swipeHintUpText}>Schedule</ThemedText>
+                </Animated.View>
+                <Animated.View
+                  pointerEvents="none"
+                  style={[styles.swipeHint, styles.swipeHintDown, { opacity: downHintOpacity }]}
+                >
+                  <ThemedText style={styles.swipeHintDownText}>Next</ThemedText>
+                </Animated.View>
+
+                <Animated.View
+                  style={[
+                    styles.mainCard,
+                    { transform: [{ translateX: dragX }, { translateY: dragY }, { rotate }] },
+                  ]}
+                  {...panResponder.panHandlers}
+                >
+                  <View style={styles.cardTopRow}>
+                    <View style={[styles.typePill, typePillStyles[top.detectedType]]}>
+                      <ThemedText style={[styles.typePillText, typePillTextStyles[top.detectedType]]}>
+                        {typeDisplayLabel(top.detectedType)}
+                      </ThemedText>
+                    </View>
+                    <Pressable
+                      onPress={() => router.push('/elaborate/' + top.id as never)}
+                      style={styles.inlineElaborateBtn}
+                      accessibilityRole="button"
+                      accessibilityLabel="Elaborate"
+                    >
+                      <MaterialIcons name="edit" size={16} color="#6D7380" />
+                    </Pressable>
+                  </View>
+
+                  <ThemedText style={styles.cardContent}>{top.content}</ThemedText>
+                </Animated.View>
+              </View>
+            ) : (
+              <View style={styles.emptyWrap}>
+                <ThemedText style={styles.emptyTitle}>All clear ✨ </ThemedText>
+                <ThemedText style={styles.emptyBody}>Your mind feels lighter already</ThemedText>
+                <Pressable onPress={() => router.push('/(tabs)' as never)} style={styles.dumpMoreBtn}>
+                  <ThemedText style={styles.dumpMoreLabel}>Dump more thoughts</ThemedText>
                 </Pressable>
               </View>
+            )}
 
-              <ThemedText style={styles.cardContent}>{top.content}</ThemedText>
-            </Animated.View>
-          </View>
+            {top ? (
+              <View style={styles.actionsRow}>
+                <Pressable onPress={() => void onComplete(top.id)} style={[styles.actionPill, styles.actionComplete]}>
+                  <MaterialIcons name="check" size={18} color="#2F7A64" />
+                  <ThemedText style={styles.actionLabel}>Complete</ThemedText>
+                </Pressable>
+                <Pressable
+                  onPress={() => setPendingSchedule({ kind: 'single', id: top.id })}
+                  style={[styles.actionPill, styles.actionSchedule]}
+                >
+                  <MaterialIcons name="event" size={18} color="#3E6D9C" />
+                  <ThemedText style={styles.actionLabel}>Schedule</ThemedText>
+                </Pressable>
+                <Pressable onPress={() => void onDelete(top.id)} style={[styles.actionPill, styles.actionDelete]}>
+                  <MaterialIcons name="delete-outline" size={18} color="#B14D4D" />
+                  <ThemedText style={styles.actionLabel}>Delete</ThemedText>
+                </Pressable>
+              </View>
+            ) : null}
+          </ScrollView>
         ) : (
-          <View style={styles.emptyWrap}>
-            <ThemedText style={styles.emptyTitle}>All clear ✨ </ThemedText>
-            <ThemedText style={styles.emptyBody}>Your mind feels lighter already</ThemedText>
-            <Pressable onPress={() => router.push('/(tabs)' as never)} style={styles.dumpMoreBtn}>
-              <ThemedText style={styles.dumpMoreLabel}>Dump more thoughts</ThemedText>
-            </Pressable>
+          <View style={styles.listOuter}>
+            <View style={styles.segmentWrap}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.segmentRow}>
+                {LIST_TABS.map((tab) => {
+                  const active = listFilter === tab.key;
+                  return (
+                    <Pressable
+                      key={tab.key}
+                      onPress={() => setListFilter(tab.key)}
+                      style={[styles.segment, active && styles.segmentActive]}
+                    >
+                      <ThemedText style={[styles.segmentLabel, active && styles.segmentLabelActive]}>{tab.label}</ThemedText>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+
+            {searchVisible ? (
+              <TextInput
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder="Search…"
+                placeholderTextColor="#B4B4BA"
+                style={styles.searchInput}
+                returnKeyType="search"
+              />
+            ) : null}
+
+            <FlatList
+              data={filteredEntries}
+              keyExtractor={(item) => String(item.id)}
+              renderItem={renderListRow}
+              style={styles.fill}
+              contentContainerStyle={[
+                styles.listContent,
+                selectedIds.length > 0 ? { paddingBottom: 88 + insets.bottom } : { paddingBottom: 24 },
+                filteredEntries.length === 0 && styles.listContentEmpty,
+              ]}
+              ItemSeparatorComponent={() => <View style={styles.listRowSpacer} />}
+              ListEmptyComponent={listEmpty}
+              keyboardShouldPersistTaps="handled"
+            />
+
+            {selectedIds.length > 0 ? (
+              <View style={[styles.bulkBar, { paddingBottom: 10 + insets.bottom }]}>
+                <Pressable onPress={() => void bulkComplete()} style={[styles.bulkPill, styles.bulkComplete]}>
+                  <MaterialIcons name="check" size={18} color="#2F7A64" />
+                  <ThemedText style={styles.bulkLabel}>Complete</ThemedText>
+                </Pressable>
+                <Pressable onPress={bulkSchedule} style={[styles.bulkPill, styles.bulkSchedule]}>
+                  <MaterialIcons name="event" size={18} color="#3E6D9C" />
+                  <ThemedText style={styles.bulkLabel}>Schedule</ThemedText>
+                </Pressable>
+                <Pressable onPress={bulkDelete} style={[styles.bulkPill, styles.bulkDelete]}>
+                  <MaterialIcons name="delete-outline" size={18} color="#B14D4D" />
+                  <ThemedText style={styles.bulkLabel}>Delete</ThemedText>
+                </Pressable>
+              </View>
+            ) : null}
           </View>
         )}
-
-        {top ? (
-          <View style={styles.hintRow}>
-            <ThemedText style={styles.hintRight}>→ Complete</ThemedText>
-            <ThemedText style={styles.hintUp}>↑ Schedule</ThemedText>
-            <ThemedText style={styles.hintLeft}>← Delete</ThemedText>
-          </View>
-        ) : null}
-
-        {top ? (
-          <View style={styles.actionsRow}>
-            <Pressable onPress={() => void onComplete(top.id)} style={[styles.actionPill, styles.actionComplete]}>
-              <MaterialIcons name="check" size={18} color="#2F7A64" />
-              <ThemedText style={styles.actionLabel}>Complete</ThemedText>
-            </Pressable>
-            <Pressable onPress={() => setScheduleEntryId(top.id)} style={[styles.actionPill, styles.actionSchedule]}>
-              <MaterialIcons name="event" size={18} color="#3E6D9C" />
-              <ThemedText style={styles.actionLabel}>Schedule</ThemedText>
-            </Pressable>
-            <Pressable onPress={() => void onDelete(top.id)} style={[styles.actionPill, styles.actionDelete]}>
-              <MaterialIcons name="delete-outline" size={18} color="#B14D4D" />
-              <ThemedText style={styles.actionLabel}>Delete</ThemedText>
-            </Pressable>
-          </View>
-        ) : null}
-      </ScrollView>
+      </View>
 
       <ScheduleModal
-        visible={scheduleEntryId !== null}
-        onClose={() => setScheduleEntryId(null)}
+        visible={pendingSchedule !== null}
+        onClose={() => setPendingSchedule(null)}
         onConfirm={async (date) => {
           try {
             setError(null);
@@ -268,9 +647,28 @@ export default function ReviewScreen() {
           }
         }}
       />
+      <ConfirmActionDialog
+        visible={scheduleConfirmId !== null}
+        title="Schedule task?"
+        message="Open scheduler"
+        confirmLabel="Schedule"
+        onClose={() => setScheduleConfirmId(null)}
+        onConfirm={() => {
+          if (scheduleConfirmId == null) return;
+          setPendingSchedule({ kind: 'single', id: scheduleConfirmId });
+          setScheduleConfirmId(null);
+        }}
+      />
     </SafeAreaView>
   );
 }
+
+const listTypeIconBg: Record<DetectedEntryType, string> = {
+  task: '#E8F5F1',
+  reminder: '#EEF3FF',
+  thought: '#F3F1FF',
+  unknown: '#E8E8ED',
+};
 
 const typePillStyles = StyleSheet.create({
   task: { backgroundColor: '#E8F5F1' },
@@ -288,40 +686,46 @@ const typePillTextStyles = StyleSheet.create({
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#F7FAF9' },
-  container: {
-    paddingHorizontal: 20,
-    paddingBottom: 32,
-    paddingTop: 8,
-    gap: 16,
-  },
+  fill: { flex: 1 },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 20,
     minHeight: 42,
+    paddingTop: 8,
   },
   headerIconBtn: {
-    width: 32,
-    height: 32,
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerTitle: {
+    flex: 1,
+    textAlign: 'center',
     fontSize: 22,
     lineHeight: 28,
     fontWeight: '700',
     fontFamily: 'Inter-Bold',
     color: '#1D1D1F',
   },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 2,
+    minWidth: 88,
+  },
   progressText: {
-    minWidth: 56,
-    textAlign: 'right',
     fontSize: 14,
     fontFamily: 'Inter-Regular',
     color: '#1D1D1F',
     opacity: 0.7,
+    marginRight: 4,
   },
   feedbackWrap: {
+    marginHorizontal: 20,
     borderRadius: 12,
     backgroundColor: '#E8F5F1',
     paddingHorizontal: 12,
@@ -331,9 +735,15 @@ const styles = StyleSheet.create({
     backgroundColor: '#FDEEEE',
   },
   feedback: { color: '#1D1D1F', fontFamily: 'Inter-Regular', opacity: 0.9 },
-  error: { color: '#1D1D1F', fontFamily: 'Inter-Regular' },
+  error: { color: '#1D1D1F', fontFamily: 'Inter-Regular', marginHorizontal: 20, marginTop: 4 },
+  deckScroll: {
+    paddingHorizontal: 20,
+    paddingBottom: 32,
+    paddingTop: 8,
+    gap: 16,
+  },
   deckWrap: {
-    marginTop: 6,
+    marginTop: '20%',
     height: 330,
     alignItems: 'center',
     justifyContent: 'center',
@@ -347,9 +757,9 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#E8E8ED',
     shadowColor: '#C9D3CF',
-    shadowOpacity: 0.18,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.12,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
     elevation: 2,
   },
   stackCardMid: {
@@ -382,9 +792,15 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     backgroundColor: '#EAF1FB',
   },
+  swipeHintDown: {
+    bottom: 16,
+    alignSelf: 'center',
+    backgroundColor: '#EEF3FF',
+  },
   swipeHintRightText: { color: '#2F7A64', fontFamily: 'Inter-Regular', fontSize: 12, fontWeight: '600' },
   swipeHintLeftText: { color: '#B14D4D', fontFamily: 'Inter-Regular', fontSize: 12, fontWeight: '600' },
   swipeHintUpText: { color: '#3E6D9C', fontFamily: 'Inter-Regular', fontSize: 12, fontWeight: '600' },
+  swipeHintDownText: { color: '#5C7FBA', fontFamily: 'Inter-Regular', fontSize: 12, fontWeight: '600' },
   mainCard: {
     width: '100%',
     minHeight: 290,
@@ -393,10 +809,10 @@ const styles = StyleSheet.create({
     padding: 24,
     gap: 18,
     shadowColor: '#BFC8C4',
-    shadowOpacity: 0.26,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 5,
+    shadowOpacity: 0.18,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 4,
   },
   cardTopRow: {
     flexDirection: 'row',
@@ -429,14 +845,6 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter-Regular',
     color: '#1D1D1F',
   },
-  hintRow: {
-    marginTop: 4,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  hintRight: { color: '#5FAF9A', fontFamily: 'Inter-Regular', fontSize: 12 },
-  hintUp: { color: '#5C7FBA', fontFamily: 'Inter-Regular', fontSize: 12 },
-  hintLeft: { color: '#B14D4D', fontFamily: 'Inter-Regular', fontSize: 12 },
   actionsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -444,25 +852,20 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   actionPill: {
-    borderRadius: 20,
+    borderRadius: 999,
     paddingHorizontal: 14,
     paddingVertical: 10,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: 6,
-    shadowColor: '#D1D5D8',
-    shadowOpacity: 0.15,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 2,
   },
   actionComplete: { backgroundColor: '#E8F5F1' },
   actionSchedule: { backgroundColor: '#EAF1FB' },
   actionDelete: { backgroundColor: '#FDEEEE' },
   actionLabel: {
-    fontSize: 14,
+    fontSize: 13,
     fontFamily: 'Inter-Regular',
+    fontWeight: '600',
     color: '#1D1D1F',
   },
   emptyWrap: {
@@ -493,6 +896,208 @@ const styles = StyleSheet.create({
   dumpMoreLabel: {
     fontSize: 14,
     fontFamily: 'Inter-Regular',
+    color: '#1D1D1F',
+  },
+  listOuter: { flex: 1, marginTop: 6 },
+  segmentWrap: {
+    paddingHorizontal: 20,
+    marginBottom: 10,
+  },
+  segmentRow: {
+    flexGrow: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingRight: 4,
+  },
+  segment: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#E8E8ED',
+  },
+  segmentActive: {
+    backgroundColor: '#E8F5F1',
+    borderColor: '#D4EBE3',
+  },
+  segmentLabel: {
+    fontSize: 13,
+    fontFamily: 'Inter-Regular',
+    color: '#6D7380',
+    fontWeight: '500',
+  },
+  segmentLabelActive: {
+    color: '#1D1D1F',
+    fontFamily: 'Inter-Regular',
+    fontWeight: '600',
+  },
+  searchInput: {
+    marginHorizontal: 20,
+    marginBottom: 10,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#E8E8ED',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    fontSize: 16,
+    fontFamily: 'Inter-Regular',
+    color: '#1D1D1F',
+    shadowColor: '#BFC8C4',
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
+  },
+  listContent: {
+    paddingHorizontal: 20,
+    flexGrow: 1,
+  },
+  listContentEmpty: {
+    justifyContent: 'center',
+    minHeight: 280,
+  },
+  listRowSpacer: { height: 10 },
+  listRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    gap: 12,
+    shadowColor: '#BFC8C4',
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
+  },
+  listRowSelected: {
+    backgroundColor: '#E8F5F1',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#C5E8DC',
+  },
+  listRowPressed: {
+    opacity: 0.92,
+  },
+  listTypeIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  listRowCenter: {
+    flex: 1,
+    minWidth: 0,
+  },
+  listRowTitle: {
+    fontSize: 15,
+    lineHeight: 21,
+    fontFamily: 'Inter-Regular',
+    color: '#1D1D1F',
+  },
+  listRowRight: {
+    alignItems: 'flex-end',
+    gap: 4,
+    minWidth: 56,
+  },
+  listRowTime: {
+    fontSize: 12,
+    fontFamily: 'Inter-Regular',
+    color: '#6D7380',
+  },
+  listRowCheck: {
+    marginTop: 2,
+  },
+  listEditBtn: {
+    padding: 6,
+    borderRadius: 12,
+  },
+  listEditBtnPressed: {
+    backgroundColor: '#E8E8ED',
+  },
+  listEmptyWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 40,
+    paddingHorizontal: 24,
+    gap: 10,
+  },
+  listEmptyTitle: {
+    fontSize: 20,
+    fontFamily: 'Inter-Bold',
+    fontWeight: '700',
+    color: '#1D1D1F',
+    textAlign: 'center',
+  },
+  listEmptyBody: {
+    fontSize: 15,
+    fontFamily: 'Inter-Regular',
+    color: '#1D1D1F',
+    opacity: 0.65,
+    textAlign: 'center',
+  },
+  listEmptyPrimary: {
+    marginTop: 8,
+    borderRadius: 20,
+    backgroundColor: '#A7D7C5',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+  },
+  listEmptyPrimaryLabel: {
+    fontSize: 14,
+    fontFamily: 'Inter-Regular',
+    fontWeight: '600',
+    color: '#1D1D1F',
+  },
+  listEmptySecondary: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
+  listEmptySecondaryLabel: {
+    fontSize: 14,
+    fontFamily: 'Inter-Regular',
+    color: '#5C7FBA',
+    fontWeight: '600',
+  },
+  bulkBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    backgroundColor: '#F7FAF9',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#E8E8ED',
+    shadowColor: '#000',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: -2 },
+    elevation: 8,
+  },
+  bulkPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  bulkComplete: { backgroundColor: '#E8F5F1' },
+  bulkSchedule: { backgroundColor: '#EAF1FB' },
+  bulkDelete: { backgroundColor: '#FDEEEE' },
+  bulkLabel: {
+    fontSize: 13,
+    fontFamily: 'Inter-Regular',
+    fontWeight: '600',
     color: '#1D1D1F',
   },
 });

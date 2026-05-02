@@ -24,8 +24,7 @@ export default function TabLayout() {
         name="settings"
         options={{
           title: 'Settings',
-          headerShown:true,
-          headerStyle: { backgroundColor: '#F7FAF9',},
+          headerShown: false,
           tabBarIcon: ({ color }) => <IconSymbol size={28} name="gearshape.fill" color={color} />,
         }}
       />

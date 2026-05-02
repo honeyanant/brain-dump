@@ -1,4 +1,5 @@
-import { useLocalSearchParams } from 'expo-router';
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -11,6 +12,7 @@ import {
 } from '@/services/storage/brainDumpPersistence';
 
 export default function ElaborateScreen() {
+  const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const entryId = useMemo(() => Number(id), [id]);
   const [content, setContent] = useState('');
@@ -39,48 +41,83 @@ export default function ElaborateScreen() {
   return (
     <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.container}>
-        <ThemedText type="title">Elaborate</ThemedText>
-        <TextInput multiline value={content} onChangeText={setContent} style={styles.input} />
-        <TextInput
-          multiline
-          value={note}
-          onChangeText={setNote}
-          placeholder="Detailed note..."
-          style={[styles.input, styles.note]}
-        />
-
-        <ThemedText type="subtitle">Checklist</ThemedText>
-        {checklist.map((item) => (
-          <Pressable
-            key={item.id}
-            style={[styles.item, item.done && styles.itemDone]}
-            onPress={() => setChecklist((prev) => prev.map((it) => (it.id === item.id ? { ...it, done: !it.done } : it)))}
-            onLongPress={() => setChecklist((prev) => prev.filter((it) => it.id !== item.id))}
-          >
-            <ThemedText>{item.done ? '✓ ' : '○ '}{item.text}</ThemedText>
+        <View style={styles.headerRow}>
+          <Pressable onPress={() => router.back()} style={styles.headerIconBtn} accessibilityRole="button" accessibilityLabel="Back">
+            <MaterialIcons name="arrow-back-ios-new" size={20} color="#1D1D1F" />
           </Pressable>
-        ))}
-        <View style={styles.addRow}>
-          <TextInput
-            value={newItem}
-            onChangeText={setNewItem}
-            placeholder="Add checklist item"
-            style={[styles.input, styles.addInput]}
-          />
-          <Pressable
-            style={styles.addBtn}
-            onPress={() => {
-              const t = newItem.trim();
-              if (!t) return;
-              setChecklist((prev) => [...prev, { id: `${Date.now()}`, text: t, done: false }]);
-              setNewItem('');
-            }}
-          >
-            <ThemedText style={styles.addText}>Add</ThemedText>
-          </Pressable>
+          <ThemedText style={styles.headerTitle}>Elaborate</ThemedText>
+          <View style={styles.headerRightSpacer} />
         </View>
+
+        {saved ? (
+          <View style={styles.feedbackWrap}>
+            <ThemedText style={styles.feedback}>Saved.</ThemedText>
+          </View>
+        ) : null}
+
+        <View style={styles.fieldSection}>
+          <ThemedText style={styles.sectionLabel}>Main text</ThemedText>
+          <TextInput
+            multiline
+            value={content}
+            onChangeText={setContent}
+            placeholder="What’s this about?"
+            placeholderTextColor="#E8E8ED"
+            style={styles.input}
+          />
+        </View>
+
+        <View style={styles.fieldSection}>
+          <ThemedText style={styles.sectionLabel}>Notes</ThemedText>
+          <TextInput
+            multiline
+            value={note}
+            onChangeText={setNote}
+            placeholder="Detailed note..."
+            placeholderTextColor="#E8E8ED"
+            style={[styles.input, styles.noteInput]}
+          />
+        </View>
+
+        <View style={styles.checklistSection}>
+          <ThemedText style={styles.sectionLabel}>Checklist</ThemedText>
+          {checklist.map((item) => (
+            <Pressable
+              key={item.id}
+              style={[styles.checkItem, item.done && styles.checkItemDone]}
+              onPress={() => setChecklist((prev) => prev.map((it) => (it.id === item.id ? { ...it, done: !it.done } : it)))}
+              onLongPress={() => setChecklist((prev) => prev.filter((it) => it.id !== item.id))}
+            >
+              <ThemedText style={styles.checkItemText}>
+                {item.done ? '✓ ' : '○ '}
+                {item.text}
+              </ThemedText>
+            </Pressable>
+          ))}
+          <View style={styles.addRow}>
+            <TextInput
+              value={newItem}
+              onChangeText={setNewItem}
+              placeholder="Add checklist item"
+              placeholderTextColor="#E8E8ED"
+              style={[styles.input, styles.addInput]}
+            />
+            <Pressable
+              style={styles.addBtn}
+              onPress={() => {
+                const t = newItem.trim();
+                if (!t) return;
+                setChecklist((prev) => [...prev, { id: `${Date.now()}`, text: t, done: false }]);
+                setNewItem('');
+              }}
+            >
+              <ThemedText style={styles.addText}>Add</ThemedText>
+            </Pressable>
+          </View>
+        </View>
+
         <Pressable onPress={() => void save()} style={styles.saveBtn}>
-          <ThemedText style={styles.saveText}>{saved ? 'Saved' : 'Save'}</ThemedText>
+          <ThemedText style={styles.saveText}>Save</ThemedText>
         </Pressable>
       </ScrollView>
     </SafeAreaView>
@@ -88,34 +125,98 @@ export default function ElaborateScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#eef4ef' },
-  container: { padding: 18, gap: 12, paddingBottom: 40 },
+  safe: { flex: 1, backgroundColor: '#F7FAF9' },
+  container: {
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: 40,
+    gap: 16,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 42,
+  },
+  headerIconBtn: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: '700',
+    fontFamily: 'Inter-Bold',
+    color: '#1D1D1F',
+  },
+  headerRightSpacer: { minWidth: 56 },
+  feedbackWrap: {
+    borderRadius: 12,
+    backgroundColor: '#E8F5F1',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    alignSelf: 'stretch',
+  },
+  feedback: { color: '#1D1D1F', fontFamily: 'Inter-Regular', opacity: 0.9 },
+  fieldSection: { gap: 8 },
+  checklistSection: { gap: 12 },
+  sectionLabel: {
+    fontSize: 13,
+    fontFamily: 'Inter-Bold',
+    fontWeight: '700',
+    color: '#1D1D1F',
+    opacity: 0.72,
+  },
   input: {
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#b5c8bf',
-    borderRadius: 14,
-    backgroundColor: '#f5faf6',
-    padding: 12,
+    borderColor: '#E8E8ED',
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    padding: 14,
     minHeight: 56,
+    fontSize: 17,
+    lineHeight: 24,
+    fontFamily: 'Inter-Regular',
+    color: '#1D1D1F',
   },
-  note: { minHeight: 120, textAlignVertical: 'top' },
-  item: {
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: '#f5faf6',
+  noteInput: { minHeight: 120, textAlignVertical: 'top' },
+  checkItem: {
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#E8E8ED',
   },
-  itemDone: { opacity: 0.6 },
-  addRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  addInput: { flex: 1, minHeight: 44 },
-  addBtn: { backgroundColor: '#4a6787', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 9 },
-  addText: { color: '#fff' },
-  saveBtn: {
-    marginTop: 8,
-    alignSelf: 'flex-start',
-    backgroundColor: '#3f7264',
-    borderRadius: 999,
+  checkItemDone: { opacity: 0.55 },
+  checkItemText: {
+    fontSize: 16,
+    fontFamily: 'Inter-Regular',
+    color: '#1D1D1F',
+  },
+  addRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  addInput: { flex: 1, minHeight: 48 },
+  addBtn: {
+    backgroundColor: '#A7D7C5',
+    borderRadius: 20,
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 12,
   },
-  saveText: { color: '#fff' },
+  addText: { color: '#1D1D1F', fontFamily: 'Inter-Regular', fontWeight: '600' },
+  saveBtn: {
+    alignSelf: 'stretch',
+    backgroundColor: '#A7D7C5',
+    borderRadius: 20,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#D1D5D8',
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
+  },
+  saveText: { color: '#1D1D1F', fontFamily: 'Inter-Regular', fontWeight: '600', fontSize: 16 },
 });

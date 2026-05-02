@@ -69,7 +69,7 @@ const styles = StyleSheet.create({
   hint: { opacity: 0.75 },
   row: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 8 },
   cancel: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10 },
-  confirm: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, backgroundColor: '#3f7264' },
-  confirmText: { color: '#fff' },
+  confirm: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: '#A7D7C5' },
+  confirmText: { color: '#1D1D1F', fontWeight: '600' },
   disabled: { opacity: 0.5 },
 });
