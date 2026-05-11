@@ -1,9 +1,9 @@
-import DateTimePicker from '@react-native-community/datetimepicker';
 import BrainDumpNative from 'brain-dump-native';
 import * as SplashScreen from 'expo-splash-screen';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -13,17 +13,16 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { SupportEmailDialog } from '@/components/SupportEmailDialog';
 import { ThemedText } from '@/components/themed-text';
 import { MODEL_CATALOG, type ModelEntry } from '@/constants/models';
 import { getTotalMemoryBytes } from '@/services/hardware';
 import { deleteLocalModelFile, downloadGguf } from '@/services/llm/downloadModel';
 import { LLMService } from '@/services/llm/llmService';
-import {
-  clearDailyReviewReminder,
-  ensureNotificationPermission,
-  scheduleDailyReviewReminder,
-} from '@/services/notifications/reviewReminder';
 import { loadLlmState, type PersistedLlmState, updateLlmState } from '@/services/storage/appPrefs';
+
+const SUPPORT_EMAIL = 'honeyanant@gmail.com';
+const SUPPORT_APP_NAME = 'Brain Dump';
 
 export default function SettingsScreen() {
   const [ramBytes, setRamBytes] = useState<number | null>(null);
@@ -33,8 +32,7 @@ export default function SettingsScreen() {
   const [state, setState] = useState<PersistedLlmState | null>(null);
   const [busyModelId, setBusyModelId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [reminderTime, setReminderTime] = useState(() => new Date());
-  const [reminderSaved, setReminderSaved] = useState(false);
+  const [supportDialog, setSupportDialog] = useState<'help' | 'feedback' | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -49,11 +47,6 @@ export default function SettingsScreen() {
       setRamBytes(totalRam);
       setOnDevice(nativeOnDevice);
       setState(persisted);
-      if (persisted.reviewReminderHour != null && persisted.reviewReminderMinute != null) {
-        const d = new Date();
-        d.setHours(persisted.reviewReminderHour, persisted.reviewReminderMinute, 0, 0);
-        setReminderTime(d);
-      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -66,12 +59,6 @@ export default function SettingsScreen() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
-
-  useEffect(() => {
-    if (!reminderSaved) return;
-    const timer = setTimeout(() => setReminderSaved(false), 1400);
-    return () => clearTimeout(timer);
-  }, [reminderSaved]);
 
   const modelRows = useMemo(() => {
     return MODEL_CATALOG.slice().sort((a, b) => a.tier - b.tier);
@@ -150,27 +137,30 @@ export default function SettingsScreen() {
     }
   }, [onDevice?.available]);
 
-  const saveReminder = useCallback(async () => {
+  const submitSupportMail = useCallback(async (category: 'help' | 'feedback', message: string) => {
     setError(null);
+    const tag = category === 'help' ? 'Help' : 'Feedback';
+    const subject = `[${SUPPORT_APP_NAME}] ${tag}`;
+    const body = message.trim();
+    const url = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     try {
-      await scheduleDailyReviewReminder(reminderTime.getHours(), reminderTime.getMinutes());
-      const merged = await updateLlmState({
-        reviewReminderHour: reminderTime.getHours(),
-        reviewReminderMinute: reminderTime.getMinutes(),
-      });
-      setState(merged);
-      setReminderSaved(true);
+      await Linking.openURL(url);
+      setSupportDialog(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [reminderTime]);
-
-  const clearReminder = useCallback(async () => {
-    await clearDailyReviewReminder();
-    const merged = await updateLlmState({ reviewReminderHour: null, reviewReminderMinute: null });
-    setState(merged);
-    setReminderSaved(false);
   }, []);
+
+  const supportEmailDialog = (
+    <SupportEmailDialog
+      visible={supportDialog !== null}
+      category={supportDialog === 'feedback' ? 'feedback' : 'help'}
+      onClose={() => setSupportDialog(null)}
+      onSend={(msg) => {
+        if (supportDialog) void submitSupportMail(supportDialog, msg);
+      }}
+    />
+  );
 
   const header = (
     <View style={styles.headerRow}>
@@ -182,64 +172,50 @@ export default function SettingsScreen() {
 
   if (Platform.OS === 'web') {
     return (
-      <SafeAreaView style={styles.safe}>
-        <ScrollView contentContainerStyle={styles.container}>
-          {header}
-          <ThemedText style={styles.body}>
-            Local models and native on-device runtimes are not available in the web build. Use iOS or
-            Android with a Dev Client build.
-          </ThemedText>
-        </ScrollView>
-      </SafeAreaView>
+      <Fragment>
+        <SafeAreaView style={styles.safe}>
+          <ScrollView contentContainerStyle={styles.container}>
+            {header}
+            <ThemedText style={styles.body}>
+              Local models and native on-device runtimes are not available in the web build. Use iOS or
+              Android with a Dev Client build.
+            </ThemedText>
+            <View style={styles.cardPanel}>
+              <ThemedText style={styles.sectionLabel}>Help &amp; Feedback</ThemedText>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Contact us"
+                onPress={() => setSupportDialog('help')}
+                style={styles.secondaryButtonWide}
+              >
+                <ThemedText style={styles.secondaryLabel}>Contact Us</ThemedText>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Send feedback"
+                onPress={() => setSupportDialog('feedback')}
+                style={styles.secondaryButtonWide}
+              >
+                <ThemedText style={styles.secondaryLabel}>Send Us Feedback</ThemedText>
+              </Pressable>
+            </View>
+            {error ? (
+              <View style={styles.errorWrap}>
+                <ThemedText style={styles.error}>{error}</ThemedText>
+              </View>
+            ) : null}
+          </ScrollView>
+        </SafeAreaView>
+        {supportEmailDialog}
+      </Fragment>
     );
   }
 
   return (
+    <Fragment>
     <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.container}>
         {header}
-
-        <View style={styles.cardPanel}>
-          <ThemedText style={styles.sectionLabel}>Daily review reminder</ThemedText>
-          <View style={styles.reminderSaveRow}>
-            <View style={styles.reminderPickerWrap}>
-              <DateTimePicker
-                mode="time"
-                value={reminderTime}
-                display={Platform.OS === 'ios' ? 'compact' : 'default'}
-                onChange={(_, d) => {
-                  if (d) setReminderTime(d);
-                }}
-              />
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              onPress={saveReminder}
-              style={[styles.primaryButton, { minWidth: 100 }]}
-            >
-              <ThemedText style={styles.buttonLabel}>Save</ThemedText>
-            </Pressable>
-          </View>
-          <View style={styles.row}>
-            <Pressable accessibilityRole="button" onPress={clearReminder} style={styles.secondaryButton}>
-              <ThemedText style={styles.secondaryLabel}>Clear</ThemedText>
-            </Pressable>
-            {reminderSaved ? (
-              <View style={styles.savedPill}>
-                <ThemedText style={styles.savedText}>Saved</ThemedText>
-              </View>
-            ) : null}
-          </View>
-          {state?.reviewReminderHour == null ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => void ensureNotificationPermission()}
-              style={styles.secondaryButtonWide}
-            >
-              <ThemedText style={styles.secondaryLabel}>Enable notifications for reminder setup</ThemedText>
-            </Pressable>
-          ) : null}
-        </View>
 
         <View style={styles.cardPanel}>
           <ThemedText style={styles.sectionLabel}>Model &amp; device</ThemedText>
@@ -322,6 +298,26 @@ export default function SettingsScreen() {
           })}
         </View>
 
+        <View style={styles.cardPanel}>
+          <ThemedText style={styles.sectionLabel}>Help &amp; Feedback</ThemedText>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Contact us"
+            onPress={() => setSupportDialog('help')}
+            style={styles.secondaryButtonWide}
+          >
+            <ThemedText style={styles.secondaryLabel}>Contact Us</ThemedText>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Send feedback"
+            onPress={() => setSupportDialog('feedback')}
+            style={styles.secondaryButtonWide}
+          >
+            <ThemedText style={styles.secondaryLabel}>Send Us Feedback</ThemedText>
+          </Pressable>
+        </View>
+
         {error ? (
           <View style={styles.errorWrap}>
             <ThemedText style={styles.error}>{error}</ThemedText>
@@ -329,6 +325,8 @@ export default function SettingsScreen() {
         ) : null}
       </ScrollView>
     </SafeAreaView>
+    {supportEmailDialog}
+    </Fragment>
   );
 }
 
@@ -398,29 +396,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-  },
-  reminderSaveRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  reminderPickerWrap: {
-    flex: 1,
-    minHeight: 40,
-    justifyContent: 'center',
-  },
-  savedPill: {
-    borderRadius: 999,
-    backgroundColor: '#E8F5F1',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  savedText: {
-    color: '#2F7A64',
-    fontFamily: 'Inter-Regular',
-    fontWeight: '600',
-    fontSize: 12,
   },
   modelRow: {
     flexDirection: 'row',

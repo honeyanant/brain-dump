@@ -9,7 +9,7 @@ export type BrainDumpPromptRow = {
 
 export type EntrySource = 'text' | 'voice';
 export type EntryStatus = 'pending' | 'active' | 'completed' | 'snoozed' | 'deleted';
-export type DetectedEntryType = 'task' | 'reminder' | 'thought' | 'unknown';
+export type DetectedEntryType = 'task' | 'reminder' | 'thought' | 'idea' | 'unknown';
 export type BrainDumpChecklistItem = { id: string; text: string; done: boolean };
 export type BrainDumpEntryRow = {
   id: number;

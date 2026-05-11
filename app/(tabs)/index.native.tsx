@@ -27,6 +27,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ReviewOptionsSheet } from '@/components/ReviewOptionsSheet';
 import { ThemedText } from '@/components/themed-text';
 import { VoiceWaveform } from '@/components/voice/VoiceWaveform';
 import { LLMService } from '@/services/llm/llmService';
@@ -43,6 +44,7 @@ export default function HomeScreen() {
   const [recording, setRecording] = useState(false);
   const [amplitude, setAmplitude] = useState(0);
   const [hasSpoken, setHasSpoken] = useState(false);
+  const [reviewSheetVisible, setReviewSheetVisible] = useState(false);
   const [liveTranscript, setLiveTranscript] = useState('');
   const mainScrollRef = useRef<ScrollView | null>(null);
   const transcriptRef = useRef<ScrollView | null>(null);
@@ -82,19 +84,77 @@ export default function HomeScreen() {
             'You are an intelligent task classification system inside a “Brain Dump” productivity app.\n' +
               '\n' +
               'Your job is to analyze a raw user input and convert it into structured actionable data.\n' +
-              'Classify this text as exactly one of: task, reminder or thought. Return one lowercase word only.',
+              'INPUT:\n' +
+              '\n' +
+              'A single text entry from a user’s brain dump.\n' +
+              '\n' +
+              'OUTPUT (STRICT JSON):\n' +
+              '\n' +
+              'Return ONLY valid JSON in this format: \n' +
+              '\n' +
+              '{\n' +
+              '"type": "task" | "idea" | "thought" | "reminder"| "unknown"' +
+              '"title": "short clean version of the input,"' +
+              '"original": "exact user input",\n' +
+              '"actionable": true | false,\n' +
+              '"suggestedActions": ["complete", "schedule", "delete", "elaborate"],\n' +
+              '"priority": "low" | "medium" | "high",\n' +
+              '"dueSuggestion": "none or inferred time like \'today\', \'tomorrow\', \'this week\'",\n' +
+              '"tags": ["work", "personal", "health", "creative", "errands"]\n' +
+              '}\n' +
+              '\n' +
+              'RULES:\n' +
+              'Do NOT include explanations\n' +
+              'Do NOT add markdown\n' +
+              'Keep title under 8 words\n' +
+              'If input is not actionable, set "actionable": false\n' +
+              'Be conservative with priority (default low unless urgent keywords exist)\n' +
+              'Infer tags only if strongly implied\n' +
+              'If unsure, choose "thought"\n' +
+              'EXAMPLES:\n' +
+              '\n' +
+              'Input: "buy milk and call mom"\n' +
+              'Output:\n' +
+              '{\n' +
+              '"type": "task",\n' +
+              '"title": "buy milk and call mom",\n' +
+              '"original": "buy milk and call mom",\n' +
+              '"actionable": true,\n' +
+              '"suggestedActions": ["complete", "schedule", "delete", "elaborate"],\n' +
+              '"priority": "medium",\n' +
+              '"dueSuggestion": "today",\n' +
+              '"tags": ["errands", "personal"]\n' +
+              '}\n' +
+              '\n' +
+              'Input: "I feel like I’m not doing enough"\n' +
+              'Output:\n' +
+              '{\n' +
+              '"type": "thought",\n' +
+              '"title": "feeling not productive enough",\n' +
+              '"original": "I feel like I’m not doing enough",\n' +
+              '"actionable": false,\n' +
+              '"suggestedActions": ["delete", "elaborate"],\n' +
+              '"priority": "low",\n' +
+              '"dueSuggestion": "none",\n' +
+              '"tags": ["personal"]\n' +
+              '}'
+              //+ 'Classify this text as exactly one of: task, reminder or thought. Return one lowercase word only.',
         },
         { role: 'user', content: text },
       ]);
-      console.log("reply@@@ ", reply.toString());
-      const normalized = reply.trim().toLowerCase();
+      console.log("reply@@@ ", JSON.parse(reply.toString()).type);
+      const normalized = String(JSON.parse(reply.toString()).type ?? '')
+        .toLowerCase()
+        .trim();
       const detectedType = normalized.includes('task')
         ? 'task'
         : normalized.includes('reminder')
           ? 'reminder'
-          : normalized.includes('thought')
-            ? 'thought'
-            : 'unknown';
+          : normalized.includes('idea')
+            ? 'idea'
+            : normalized.includes('thought')
+              ? 'thought'
+              : 'unknown';
       await updateEntryType(entryId, detectedType);
     } catch {
       await updateEntryType(entryId, 'unknown');
@@ -349,7 +409,7 @@ export default function HomeScreen() {
         >
         <View style={styles.headerRow}>
           <Image source={require('@/assets/images/logo.png')} style={styles.headerLogo} resizeMode="contain" />
-          <Pressable onLayout={onFolderLayout} onPress={() => router.push('/review' as never)} style={styles.folderButton}>
+          <Pressable onLayout={onFolderLayout} onPress={() => setReviewSheetVisible(true)} style={styles.folderButton}>
             <MaterialIcons name="folder" size={26} color="#ffffff" />
           </Pressable>
         </View>
@@ -426,6 +486,11 @@ export default function HomeScreen() {
         ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
+      <ReviewOptionsSheet
+        visible={reviewSheetVisible}
+        onClose={() => setReviewSheetVisible(false)}
+        onStartReview={() => router.push('/review' as never)}
+      />
     </SafeAreaView>
   );
 }
@@ -442,7 +507,7 @@ const styles = StyleSheet.create({
   pageHeader: {
     fontSize: 26,
     lineHeight: 32,
-    fontWeight: '700',
+    fontWeight: '500',
     fontFamily: 'Inter-Bold',
     color: '#1D1D1F',
     textAlign: 'center',

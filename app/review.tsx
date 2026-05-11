@@ -3,7 +3,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
+  ActivityIndicator,
   Animated,
   FlatList,
   PanResponder,
@@ -19,6 +19,7 @@ import { ScheduleModal } from '@/components/review/ScheduleModal';
 import { ConfirmActionDialog } from '@/components/review/ConfirmActionDialog';
 import { ThemedText } from '@/components/themed-text';
 import { createCalendarEvent } from '@/services/integrations/calendar';
+import { suggestNextBestAction } from '@/services/llm/actionSuggestionService';
 import {
   deleteEntry,
   listReviewEntries,
@@ -32,10 +33,12 @@ type ViewMode = 'deck' | 'list';
 type ListFilterKey = 'all' | DetectedEntryType;
 
 type PendingSchedule = { kind: 'single'; id: number } | { kind: 'bulk'; ids: number[] } | null;
+type PendingDelete = { mode: 'single'; id: number } | { mode: 'bulk'; ids: number[] } | null;
 
 const LIST_TABS: { key: ListFilterKey; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'task', label: 'Tasks' },
+  { key: 'idea', label: 'Ideas' },
   { key: 'thought', label: 'Thoughts' },
   { key: 'reminder', label: 'Reminders' },
   { key: 'unknown', label: 'Other' },
@@ -72,6 +75,8 @@ function typeIconName(t: DetectedEntryType) {
   switch (t) {
     case 'task':
       return 'assignment-turned-in';
+    case 'idea':
+      return 'lightbulb-outline';
     case 'thought':
       return 'psychology';
     case 'reminder':
@@ -90,7 +95,7 @@ export default function ReviewScreen() {
   const insets = useSafeAreaInsets();
   const [entries, setEntries] = useState<BrainDumpEntryRow[]>([]);
   const [pendingSchedule, setPendingSchedule] = useState<PendingSchedule>(null);
-  const [scheduleConfirmId, setScheduleConfirmId] = useState<number | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<PendingDelete>(null);
   const [error, setError] = useState<string | null>(null);
   const [cardGestureActive, setCardGestureActive] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -99,6 +104,9 @@ export default function ReviewScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchVisible, setSearchVisible] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [suggestionsById, setSuggestionsById] = useState<Record<number, string>>({});
+  const [suggestingId, setSuggestingId] = useState<number | null>(null);
+  const suggestionInFlight = useRef<Record<number, boolean>>({});
 
   useEffect(() => {
     if (!feedback) return;
@@ -118,27 +126,34 @@ export default function ReviewScreen() {
     }, [refresh])
   );
 
+  const hasPendingClassification = useMemo(
+    () => entries.some((e) => e.status === 'pending'),
+    [entries]
+  );
+
+  useEffect(() => {
+    if (!hasPendingClassification) return;
+    const id = setInterval(() => {
+      void refresh();
+    }, 750);
+    return () => clearInterval(id);
+  }, [hasPendingClassification, refresh]);
+
   const onComplete = useCallback(async (id: number) => {
     await markEntryCompleted(id);
     setFeedback('Task completed.');
     await refresh();
   }, [refresh]);
 
-  const onDelete = useCallback(async (id: number) => {
-    await deleteEntry(id);
-    setFeedback('Task deleted.');
-    await refresh();
-  }, [refresh]);
+  const promptDeleteSingle = useCallback((id: number) => {
+    setDeleteConfirm({ mode: 'single', id });
+  }, []);
 
   const onSkip = useCallback(() => {
     setEntries((prev) => {
       if (prev.length <= 1) return prev;
       return [...prev.slice(1), prev[0]];
     });
-  }, []);
-
-  const promptSchedule = useCallback((id: number) => {
-    setScheduleConfirmId(id);
   }, []);
 
   const onConfirmSchedule = async (date: Date) => {
@@ -178,12 +193,13 @@ export default function ReviewScreen() {
 
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return entries.filter((e) => {
+    const filtered = entries.filter((e) => {
       if (listFilter !== 'all' && e.detectedType !== listFilter) return false;
       if (!q) return true;
       const hay = `${e.content} ${e.note ?? ''}`.toLowerCase();
       return hay.includes(q);
     });
+    return [...filtered].sort((a, b) => b.createdAt - a.createdAt || b.id - a.id);
   }, [entries, listFilter, searchQuery]);
 
   const toggleSelected = useCallback((id: number) => {
@@ -193,6 +209,42 @@ export default function ReviewScreen() {
   const exitSelectionMode = useCallback(() => {
     setSelectedIds([]);
   }, []);
+
+  const handleDeleteDialogConfirm = useCallback(() => {
+    setDeleteConfirm((pending: PendingDelete) => {
+      if (!pending) return null;
+      void (async () => {
+        const deckNextId =
+          pending.mode === 'single' && entries[0]?.id === pending.id ? entries[1]?.id : undefined;
+
+        if (pending.mode === 'single') {
+          await deleteEntry(pending.id);
+          setFeedback('Task deleted.');
+        } else {
+          for (const id of pending.ids) {
+            await deleteEntry(id);
+          }
+          setFeedback('Deleted.');
+          exitSelectionMode();
+        }
+
+        const refreshed = await listReviewEntries(100);
+        if (deckNextId != null) {
+          const idx = refreshed.findIndex((e) => e.id === deckNextId);
+          if (idx >= 0) {
+            const next = refreshed[idx];
+            const rest = refreshed.filter((e) => e.id !== deckNextId);
+            setEntries([next, ...rest]);
+          } else {
+            setEntries(refreshed);
+          }
+        } else {
+          setEntries(refreshed);
+        }
+      })();
+      return null;
+    });
+  }, [entries, exitSelectionMode]);
 
   const openListMode = useCallback(() => {
     setViewMode('list');
@@ -220,22 +272,8 @@ export default function ReviewScreen() {
 
   const bulkDelete = useCallback(() => {
     if (selectedIds.length === 0) return;
-    Alert.alert('Delete entries?', `This will remove ${selectedIds.length} item(s) from review.`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          for (const id of selectedIds) {
-            await deleteEntry(id);
-          }
-          setFeedback('Deleted.');
-          exitSelectionMode();
-          await refresh();
-        },
-      },
-    ]);
-  }, [exitSelectionMode, refresh, selectedIds]);
+    setDeleteConfirm({ mode: 'bulk', ids: [...selectedIds] });
+  }, [selectedIds]);
 
   const bulkSchedule = useCallback(() => {
     if (selectedIds.length === 0) return;
@@ -291,17 +329,17 @@ export default function ReviewScreen() {
             Animated.timing(dragX, { toValue: -340, duration: 180, useNativeDriver: false }).start(() => {
               dragX.setValue(0);
               dragY.setValue(0);
-              void onDelete(top.id);
+              promptDeleteSingle(top.id);
             });
           } else if (g.dy < -90) {
-            resetCard();
-            promptSchedule(top.id);
-          } else if (g.dy > 90) {
             Animated.timing(dragY, { toValue: 260, duration: 170, useNativeDriver: false }).start(() => {
               dragX.setValue(0);
               dragY.setValue(0);
               onSkip();
             });
+          } else if (g.dy > 90) {
+            resetCard();
+            setPendingSchedule({ kind: 'single', id: top.id });
           } else {
             resetCard();
           }
@@ -311,7 +349,7 @@ export default function ReviewScreen() {
           resetCard();
         },
       }),
-    [dragX, dragY, onComplete, onDelete, onSkip, promptSchedule, resetCard, top]
+    [dragX, dragY, onComplete, onSkip, promptDeleteSingle, resetCard, top]
   );
 
   const rotate = dragX.interpolate({
@@ -339,6 +377,33 @@ export default function ReviewScreen() {
     outputRange: [0, 0.5, 0.95],
     extrapolate: 'clamp',
   });
+  const topSuggestion = top ? suggestionsById[top.id] : null;
+
+  useEffect(() => {
+    if (!top) return;
+    if (suggestionsById[top.id]) return;
+    if (suggestionInFlight.current[top.id]) return;
+
+    suggestionInFlight.current[top.id] = true;
+    setSuggestingId(top.id);
+    let cancelled = false;
+    void (async () => {
+      const suggestion = await suggestNextBestAction(top.content);
+      if (cancelled) return;
+      setSuggestionsById((prev) => {
+        if (prev[top.id]) return prev;
+        return { ...prev, [top.id]: suggestion };
+      });
+      setSuggestingId((current) => (current === top.id ? null : current));
+      suggestionInFlight.current[top.id] = false;
+    })();
+
+    return () => {
+      cancelled = true;
+      suggestionInFlight.current[top.id] = false;
+      setSuggestingId((current) => (current === top.id ? null : current));
+    };
+  }, [suggestionsById, top]);
 
   const renderListRow = useCallback(
     ({ item }: { item: BrainDumpEntryRow }) => {
@@ -484,92 +549,119 @@ export default function ReviewScreen() {
         {error ? <ThemedText style={styles.error}>{error}</ThemedText> : null}
 
         {viewMode === 'deck' ? (
-          <ScrollView scrollEnabled={!cardGestureActive} style={styles.fill} contentContainerStyle={styles.deckScroll}>
-            {top ? (
-              <View style={styles.deckWrap}>
-                {entries.length > 2 ? <View style={[styles.stackCard, styles.stackCardBack]} /> : null}
-                {entries.length > 1 ? <View style={[styles.stackCard, styles.stackCardMid]} /> : null}
-                <Animated.View
-                  pointerEvents="none"
-                  style={[styles.swipeHint, styles.swipeHintRight, { opacity: rightHintOpacity }]}
-                >
-                  <ThemedText style={styles.swipeHintRightText}>Complete</ThemedText>
-                </Animated.View>
-                <Animated.View
-                  pointerEvents="none"
-                  style={[styles.swipeHint, styles.swipeHintLeft, { opacity: leftHintOpacity }]}
-                >
-                  <ThemedText style={styles.swipeHintLeftText}>Delete</ThemedText>
-                </Animated.View>
-                <Animated.View
-                  pointerEvents="none"
-                  style={[styles.swipeHint, styles.swipeHintUp, { opacity: upHintOpacity }]}
-                >
-                  <ThemedText style={styles.swipeHintUpText}>Schedule</ThemedText>
-                </Animated.View>
-                <Animated.View
-                  pointerEvents="none"
-                  style={[styles.swipeHint, styles.swipeHintDown, { opacity: downHintOpacity }]}
-                >
-                  <ThemedText style={styles.swipeHintDownText}>Next</ThemedText>
-                </Animated.View>
+          <View style={styles.deckOuter}>
+            <ScrollView scrollEnabled={!cardGestureActive} style={styles.fill} contentContainerStyle={styles.deckScroll}>
+              {top ? (
+                <View style={styles.deckWrap}>
+                  {entries.length > 2 ? <View style={[styles.stackCard, styles.stackCardBack]} /> : null}
+                  {entries.length > 1 ? <View style={[styles.stackCard, styles.stackCardMid]} /> : null}
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[styles.swipeHint, styles.swipeHintRight, { opacity: rightHintOpacity }]}
+                  >
+                    <ThemedText style={styles.swipeHintRightText}>Complete</ThemedText>
+                  </Animated.View>
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[styles.swipeHint, styles.swipeHintLeft, { opacity: leftHintOpacity }]}
+                  >
+                    <ThemedText style={styles.swipeHintLeftText}>Delete</ThemedText>
+                  </Animated.View>
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[styles.swipeHint, styles.swipeHintUp, { opacity: upHintOpacity }]}
+                  >
+                    <ThemedText style={styles.swipeHintUpText}>Next</ThemedText>
+                  </Animated.View>
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[styles.swipeHint, styles.swipeHintDown, { opacity: downHintOpacity }]}
+                  >
+                    <ThemedText style={styles.swipeHintDownText}>Schedule</ThemedText>
+                  </Animated.View>
 
-                <Animated.View
-                  style={[
-                    styles.mainCard,
-                    { transform: [{ translateX: dragX }, { translateY: dragY }, { rotate }] },
-                  ]}
-                  {...panResponder.panHandlers}
-                >
-                  <View style={styles.cardTopRow}>
-                    <View style={[styles.typePill, typePillStyles[top.detectedType]]}>
-                      <ThemedText style={[styles.typePillText, typePillTextStyles[top.detectedType]]}>
-                        {typeDisplayLabel(top.detectedType)}
-                      </ThemedText>
+                  <Animated.View
+                    style={[
+                      styles.mainCard,
+                      { transform: [{ translateX: dragX }, { translateY: dragY }, { rotate }] },
+                    ]}
+                    {...panResponder.panHandlers}
+                  >
+                    <View style={styles.cardTopRow}>
+                      <View
+                        style={[
+                          styles.typePill,
+                          top.status === 'pending' ? styles.typePillClassifying : typePillStyles[top.detectedType],
+                        ]}
+                        accessibilityLabel={
+                          top.status === 'pending' ? 'Categorizing entry' : typeDisplayLabel(top.detectedType)
+                        }
+                      >
+                        {top.status === 'pending' ? (
+                          <View style={styles.typePillClassifyingInner}>
+                            <MaterialIcons name="auto-awesome" size={15} color="#6B5B8C" />
+                            <ActivityIndicator size="small" color="#6B5B8C" style={styles.typePillClassifyingSpinner} />
+                          </View>
+                        ) : (
+                          <ThemedText style={[styles.typePillText, typePillTextStyles[top.detectedType]]}>
+                            {typeDisplayLabel(top.detectedType)}
+                          </ThemedText>
+                        )}
+                      </View>
+                      <Pressable
+                        onPress={() => router.push('/elaborate/' + top.id as never)}
+                        style={styles.inlineElaborateBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel="Elaborate"
+                      >
+                        <MaterialIcons name="edit" size={16} color="#6D7380" />
+                      </Pressable>
                     </View>
-                    <Pressable
-                      onPress={() => router.push('/elaborate/' + top.id as never)}
-                      style={styles.inlineElaborateBtn}
-                      accessibilityRole="button"
-                      accessibilityLabel="Elaborate"
-                    >
-                      <MaterialIcons name="edit" size={16} color="#6D7380" />
-                    </Pressable>
-                  </View>
 
-                  <ThemedText style={styles.cardContent}>{top.content}</ThemedText>
-                </Animated.View>
-              </View>
-            ) : (
-              <View style={styles.emptyWrap}>
-                <ThemedText style={styles.emptyTitle}>All clear ✨ </ThemedText>
-                <ThemedText style={styles.emptyBody}>Your mind feels lighter already</ThemedText>
-                <Pressable onPress={() => router.push('/(tabs)' as never)} style={styles.dumpMoreBtn}>
-                  <ThemedText style={styles.dumpMoreLabel}>Dump more thoughts</ThemedText>
-                </Pressable>
-              </View>
-            )}
-
+                    <ThemedText style={styles.cardContent}>{top.content}</ThemedText>
+                    {topSuggestion ? (
+                      <ThemedText style={styles.cardSuggestion} numberOfLines={2}>
+                        {topSuggestion}
+                      </ThemedText>
+                    ) : suggestingId === top.id ? (
+                      <ThemedText style={styles.cardSuggestion} numberOfLines={1}>
+                        Thinking...
+                      </ThemedText>
+                    ) : null}
+                  </Animated.View>
+                </View>
+              ) : (
+                <View style={styles.emptyWrap}>
+                  <ThemedText style={styles.emptyTitle}>All clear ✨ </ThemedText>
+                  <ThemedText style={styles.emptyBody}>Your mind feels lighter already</ThemedText>
+                  <Pressable onPress={() => router.push('/(tabs)' as never)} style={styles.dumpMoreBtn}>
+                    <ThemedText style={styles.dumpMoreLabel}>Dump more thoughts</ThemedText>
+                  </Pressable>
+                </View>
+              )}
+            </ScrollView>
             {top ? (
-              <View style={styles.actionsRow}>
-                <Pressable onPress={() => void onComplete(top.id)} style={[styles.actionPill, styles.actionComplete]}>
-                  <MaterialIcons name="check" size={18} color="#2F7A64" />
-                  <ThemedText style={styles.actionLabel}>Complete</ThemedText>
-                </Pressable>
-                <Pressable
-                  onPress={() => setPendingSchedule({ kind: 'single', id: top.id })}
-                  style={[styles.actionPill, styles.actionSchedule]}
-                >
-                  <MaterialIcons name="event" size={18} color="#3E6D9C" />
-                  <ThemedText style={styles.actionLabel}>Schedule</ThemedText>
-                </Pressable>
-                <Pressable onPress={() => void onDelete(top.id)} style={[styles.actionPill, styles.actionDelete]}>
-                  <MaterialIcons name="delete-outline" size={18} color="#B14D4D" />
-                  <ThemedText style={styles.actionLabel}>Delete</ThemedText>
-                </Pressable>
+              <View style={[styles.deckActionsBar, { paddingBottom: 10 + insets.bottom }]}>
+                <View style={styles.actionsRow}>
+                  <Pressable onPress={() => void onComplete(top.id)} style={[styles.actionPill, styles.actionComplete]}>
+                    <MaterialIcons name="check" size={18} color="#2F7A64" />
+                    <ThemedText style={styles.actionLabel}>Complete</ThemedText>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setPendingSchedule({ kind: 'single', id: top.id })}
+                    style={[styles.actionPill, styles.actionSchedule]}
+                  >
+                    <MaterialIcons name="event" size={18} color="#3E6D9C" />
+                    <ThemedText style={styles.actionLabel}>Schedule</ThemedText>
+                  </Pressable>
+                  <Pressable onPress={() => promptDeleteSingle(top.id)} style={[styles.actionPill, styles.actionDelete]}>
+                    <MaterialIcons name="delete-outline" size={18} color="#B14D4D" />
+                    <ThemedText style={styles.actionLabel}>Delete</ThemedText>
+                  </Pressable>
+                </View>
               </View>
             ) : null}
-          </ScrollView>
+          </View>
         ) : (
           <View style={styles.listOuter}>
             <View style={styles.segmentWrap}>
@@ -648,16 +740,17 @@ export default function ReviewScreen() {
         }}
       />
       <ConfirmActionDialog
-        visible={scheduleConfirmId !== null}
-        title="Schedule task?"
-        message="Open scheduler"
-        confirmLabel="Schedule"
-        onClose={() => setScheduleConfirmId(null)}
-        onConfirm={() => {
-          if (scheduleConfirmId == null) return;
-          setPendingSchedule({ kind: 'single', id: scheduleConfirmId });
-          setScheduleConfirmId(null);
-        }}
+        visible={deleteConfirm !== null}
+        title={deleteConfirm?.mode === 'bulk' ? 'Delete entries?' : 'Delete this task?'}
+        message={
+          deleteConfirm?.mode === 'bulk'
+            ? `This will remove ${deleteConfirm.ids.length} item(s) from review.`
+            : 'This will remove the task from review.'
+        }
+        confirmLabel="Delete"
+        confirmVariant="destructive"
+        onClose={() => setDeleteConfirm(null)}
+        onConfirm={handleDeleteDialogConfirm}
       />
     </SafeAreaView>
   );
@@ -665,6 +758,7 @@ export default function ReviewScreen() {
 
 const listTypeIconBg: Record<DetectedEntryType, string> = {
   task: '#E8F5F1',
+  idea: '#FFF4E0',
   reminder: '#EEF3FF',
   thought: '#F3F1FF',
   unknown: '#E8E8ED',
@@ -672,6 +766,7 @@ const listTypeIconBg: Record<DetectedEntryType, string> = {
 
 const typePillStyles = StyleSheet.create({
   task: { backgroundColor: '#E8F5F1' },
+  idea: { backgroundColor: '#FFF4E0' },
   reminder: { backgroundColor: '#EEF3FF' },
   thought: { backgroundColor: '#F3F1FF' },
   unknown: { backgroundColor: '#E8E8ED' },
@@ -679,6 +774,7 @@ const typePillStyles = StyleSheet.create({
 
 const typePillTextStyles = StyleSheet.create({
   task: { color: '#5FAF9A' },
+  idea: { color: '#B8890B' },
   reminder: { color: '#5C7FBA' },
   thought: { color: '#7A6AB0' },
   unknown: { color: '#6D7380' },
@@ -687,6 +783,19 @@ const typePillTextStyles = StyleSheet.create({
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#F7FAF9' },
   fill: { flex: 1 },
+  deckOuter: { flex: 1 },
+  deckActionsBar: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    backgroundColor: '#F7FAF9',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#E8E8ED',
+    shadowColor: '#000',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: -2 },
+    elevation: 8,
+  },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -738,20 +847,21 @@ const styles = StyleSheet.create({
   error: { color: '#1D1D1F', fontFamily: 'Inter-Regular', marginHorizontal: 20, marginTop: 4 },
   deckScroll: {
     paddingHorizontal: 20,
-    paddingBottom: 32,
+    paddingBottom: 16,
     paddingTop: 8,
     gap: 16,
+    flexGrow: 1,
   },
   deckWrap: {
     marginTop: '20%',
-    height: 330,
+    height: 410,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stackCard: {
     position: 'absolute',
-    width: '96%',
-    height: 286,
+    width: '89%',
+    height: 364,
     borderRadius: 24,
     backgroundColor: '#FFFFFF',
     borderWidth: StyleSheet.hairlineWidth,
@@ -790,20 +900,21 @@ const styles = StyleSheet.create({
   swipeHintUp: {
     top: 16,
     alignSelf: 'center',
-    backgroundColor: '#EAF1FB',
+    backgroundColor: '#F3F0EA',
   },
   swipeHintDown: {
     bottom: 16,
     alignSelf: 'center',
-    backgroundColor: '#EEF3FF',
+    backgroundColor: '#EAF1FB',
   },
   swipeHintRightText: { color: '#2F7A64', fontFamily: 'Inter-Regular', fontSize: 12, fontWeight: '600' },
   swipeHintLeftText: { color: '#B14D4D', fontFamily: 'Inter-Regular', fontSize: 12, fontWeight: '600' },
-  swipeHintUpText: { color: '#3E6D9C', fontFamily: 'Inter-Regular', fontSize: 12, fontWeight: '600' },
-  swipeHintDownText: { color: '#5C7FBA', fontFamily: 'Inter-Regular', fontSize: 12, fontWeight: '600' },
+  swipeHintUpText: { color: '#7A6B52', fontFamily: 'Inter-Regular', fontSize: 12, fontWeight: '600' },
+  swipeHintDownText: { color: '#3E6D9C', fontFamily: 'Inter-Regular', fontSize: 12, fontWeight: '600' },
   mainCard: {
-    width: '100%',
-    minHeight: 290,
+    width: '93%',
+    alignSelf: 'center',
+    minHeight: 372,
     borderRadius: 24,
     backgroundColor: '#FFFFFF',
     padding: 24,
@@ -825,6 +936,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
   },
+  typePillClassifying: {
+    backgroundColor: '#EEEAF5',
+    paddingVertical: 5,
+  },
+  typePillClassifyingInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 20,
+  },
+  typePillClassifyingSpinner: {
+    transform: [{ scale: 0.78 }],
+  },
   inlineElaborateBtn: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -840,10 +964,20 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   cardContent: {
-    fontSize: 28,
+    fontSize: 24,
     lineHeight: 36,
     fontFamily: 'Inter-Regular',
     color: '#1D1D1F',
+    textAlign: 'center',
+  },
+  cardSuggestion: {
+    marginTop: 'auto',
+    textAlign: 'center',
+    fontSize: 14,
+    lineHeight: 20,
+    fontStyle: 'italic',
+    color: '#6D7380',
+    paddingTop: 4,
   },
   actionsRow: {
     flexDirection: 'row',

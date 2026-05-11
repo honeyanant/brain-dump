@@ -9,6 +9,8 @@ type Props = {
   confirmLabel: string;
   onClose: () => void;
   onConfirm: () => void;
+  /** Default matches schedule (mint). Use destructive for delete confirmations. */
+  confirmVariant?: 'primary' | 'destructive';
 };
 
 export function ConfirmActionDialog({
@@ -18,7 +20,9 @@ export function ConfirmActionDialog({
   confirmLabel,
   onClose,
   onConfirm,
+  confirmVariant = 'primary',
 }: Props) {
+  const destructive = confirmVariant === 'destructive';
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.backdrop}>
@@ -29,8 +33,14 @@ export function ConfirmActionDialog({
             <Pressable onPress={onClose} style={styles.cancelBtn} accessibilityRole="button">
               <ThemedText style={styles.cancelLabel}>Cancel</ThemedText>
             </Pressable>
-            <Pressable onPress={onConfirm} style={styles.confirmBtn} accessibilityRole="button">
-              <ThemedText style={styles.confirmLabel}>{confirmLabel}</ThemedText>
+            <Pressable
+              onPress={onConfirm}
+              style={[styles.confirmBtn, destructive && styles.confirmBtnDestructive]}
+              accessibilityRole="button"
+            >
+              <ThemedText style={[styles.confirmLabel, destructive && styles.confirmLabelDestructive]}>
+                {confirmLabel}
+              </ThemedText>
             </Pressable>
           </View>
         </View>
@@ -91,6 +101,9 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     backgroundColor: '#E8F5F1',
   },
+  confirmBtnDestructive: {
+    backgroundColor: '#FDEEEE',
+  },
   cancelLabel: {
     fontSize: 13,
     fontFamily: 'Inter-Regular',
@@ -102,5 +115,8 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter-Regular',
     fontWeight: '600',
     color: '#2F7A64',
+  },
+  confirmLabelDestructive: {
+    color: '#B14D4D',
   },
 });

@@ -29,7 +29,7 @@ export async function scheduleDailyReviewReminder(hour: number, minute: number):
     identifier: REVIEW_REMINDER_ID,
     content: {
       title: 'Ready to clear your mind for 2 minutes?',
-      body: 'Open Review mode and close a few loops.',
+      body: 'Open Review mode and clear a few thoughts.',
       data: { route: '/review' },
     },
     trigger: {
